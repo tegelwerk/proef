@@ -324,44 +324,180 @@ def locate(
     return max(found, key=lambda s: s.score) if found else None
 
 
+# ---- figures -----------------------------------------------------------------------
+
+FIGURE_ENVS = ("figure", "figure*", "wrapfigure", "SCfigure")
+_BEGIN = re.compile(r"\\begin\{(" + "|".join(re.escape(e) for e in FIGURE_ENVS) + r")\}")
+
+
+def figure_envs(src: str) -> list[tuple[int, int, str]]:
+    """(start, end, env name) of every figure environment in a source."""
+    out = []
+    for m in _BEGIN.finditer(src):
+        end_tag = "\\end{" + m.group(1) + "}"
+        e = src.find(end_tag, m.end())
+        if e >= 0:
+            out.append((m.start(), e + len(end_tag), m.group(1)))
+    return out
+
+
+def aux_labels(aux: str) -> dict[str, list[str]]:
+    """Printed number -> labels, from the newlabel lines of a LaTeX .aux file."""
+    out: dict[str, list[str]] = {}
+    for m in re.finditer(r"\\newlabel\{([^}]*)\}\{\{([^}]*)\}", aux):
+        out.setdefault(m.group(2), []).append(m.group(1))
+    return out
+
+
+def _span_for(
+    src: str, file: str, a: int, b: int, method: str, synctex_line: int | None = None
+) -> SourceSpan:
+    return SourceSpan(
+        file, a, b, _line_of(src, a), _line_of(src, b), src[a:b], method, 1.0, synctex_line
+    )
+
+
+def locate_figure(
+    tex_dir: str | Path,
+    number: str | None = None,
+    pdf: str | Path | None = None,
+    page: int | None = None,
+    point: tuple[float, float] | None = None,
+    read: Callable[[str], str] | None = None,
+) -> SourceSpan | None:
+    """The figure environment for a figure seen in the PDF.
+
+    By number first: the caption's printed number, through the .aux labels, to
+    the figure environment that holds that label. SyncTeX is only a fallback:
+    a float's place in the PDF maps poorly to its source.
+    """
+    tex_dir = Path(tex_dir)
+    reader = read or (lambda f: Path(f).read_text())
+    files = [str(f.resolve()) for f in sorted(tex_dir.rglob("*.tex"))]
+    if number:
+        labels: list[str] = []
+        for aux in sorted(tex_dir.rglob("*.aux")):
+            labels += aux_labels(aux.read_text(errors="replace")).get(str(number), [])
+        for f in files:
+            src = reader(f)
+            for a, b, _ in figure_envs(src):
+                if any(("\\label{" + lab + "}") in src[a:b] for lab in labels):
+                    return _span_for(src, f, a, b, "aux-label")
+    if pdf and page and point:
+        for h in synctex_edit(pdf, page, *point):
+            if Path(h.file).exists():
+                src = reader(h.file)
+                lines = src.split("\n")
+                off = sum(len(x) + 1 for x in lines[: max(0, h.line - 1)])
+                for a, b, _ in figure_envs(src):
+                    if a <= off <= b:
+                        return _span_for(src, h.file, a, b, "synctex-figure", h.line)
+    return None
+
+
+def locate_region(
+    pdf: str | Path, page: int, point: tuple[float, float], read: Callable[[str], str] | None = None
+) -> SourceSpan | None:
+    """A boxed region outside any figure: the source line SyncTeX gives for its centre."""
+    reader = read or (lambda f: Path(f).read_text())
+    for h in synctex_edit(pdf, page, *point):
+        if Path(h.file).exists() and h.line > 0:
+            src = reader(h.file)
+            lines = src.split("\n")
+            if h.line > len(lines):
+                continue
+            a = sum(len(x) + 1 for x in lines[: h.line - 1])
+            b = a + len(lines[h.line - 1])
+            return SourceSpan(h.file, a, b, h.line, h.line, src[a:b], "synctex-line", 0.5, h.line)
+    return None
+
+
 # ---- annotations from the toys ---------------------------------------------------
 
 
 @dataclass
 class Request:
-    instruction: str  # what the expert said
-    quote: str
+    instruction: str  # what the expert said: the clause this target belongs to
+    quote: str | None
     prefix: str
     suffix: str
     page: int | None
     point: tuple[float, float] | None
     raw: dict[str, Any] = field(default_factory=dict)
+    kind: str = "text"  # text | figure | region
+    figure: str | None = None  # printed figure number
+    utterance: str = ""  # the whole utterance, for context
+
+
+def _rect_point(value: str, centre: bool) -> tuple[float, float] | None:
+    v = re.search(r"viewrect=([\d.]+),([\d.]+),([\d.]+),([\d.]+)", value)
+    if not v:
+        return None
+    x0, y0, w, h = map(float, v.groups())
+    if centre:
+        return (x0 + w / 2, y0 + h / 2)
+    return (x0 + min(w, 6.0) / 2, y0 + h / 2)  # inside the first word
 
 
 def requests_from_annotations(anns: list[dict[str, Any]]) -> list[Request]:
-    """Web Annotations exported by the pdf/text toys -> edit requests."""
+    """Web Annotations exported by the toys -> edit requests, one per target.
+    An annotation is one clause of an utterance; it may have several targets."""
     out = []
     for a in anns:
         body = a.get("body") or {}
-        sels = (a.get("target") or {}).get("selector") or []
-        sels = sels if isinstance(sels, list) else [sels]
-        quote = page = point = None
-        prefix = suffix = ""
-        for s in sels:
-            inner = s.get("refinedBy") if s.get("type") == "FragmentSelector" else s
-            if s.get("type") == "FragmentSelector":
-                m = re.search(r"page=(\d+)", s.get("value", ""))
-                page = int(m.group(1)) if m else page
-                v = re.search(r"viewrect=([\d.]+),([\d.]+),([\d.]+),([\d.]+)", s.get("value", ""))
-                if v:
-                    x0, y0, w, h = map(float, v.groups())
-                    point = (x0 + min(w, 6.0) / 2, y0 + h / 2)  # inside the first word
-            if inner and inner.get("type") == "TextQuoteSelector":
-                quote = inner.get("exact")
-                prefix, suffix = inner.get("prefix", ""), inner.get("suffix", "")
-        if quote:
-            out.append(Request(body.get("value", ""), quote, prefix, suffix, page, point, a))
+        utter = (a.get("glossy:utterance") or {}).get("text", "")
+        targets = a.get("target") or {}
+        for t in targets if isinstance(targets, list) else [targets]:
+            sels = t.get("selector") or []
+            sels = sels if isinstance(sels, list) else [sels]
+            kind = t.get("glossy:kind") or "text"
+            quote: str | None = None
+            page: int | None = None
+            point: tuple[float, float] | None = None
+            prefix = suffix = ""
+            for sel in sels:
+                inner = sel.get("refinedBy") if sel.get("type") == "FragmentSelector" else sel
+                if sel.get("type") == "FragmentSelector":
+                    m = re.search(r"page=(\d+)", sel.get("value", ""))
+                    page = int(m.group(1)) if m else page
+                    point = _rect_point(sel.get("value", ""), centre=kind != "text") or point
+                if inner and inner.get("type") == "TextQuoteSelector":
+                    quote = inner.get("exact")
+                    prefix, suffix = inner.get("prefix", ""), inner.get("suffix", "")
+            fig = (t.get("glossy:figure") or {}).get("number")
+            if kind == "region" and fig:
+                kind = "figure"  # a box inside a figure is about that figure
+            if quote or kind in ("figure", "region"):
+                out.append(
+                    Request(
+                        body.get("value", ""),
+                        quote,
+                        prefix,
+                        suffix,
+                        page,
+                        point,
+                        a,
+                        kind,
+                        fig,
+                        utter,
+                    )
+                )
     return out
+
+
+def locate_request(
+    tex_dir: str | Path,
+    r: Request,
+    pdf: str | Path | None = None,
+    read: Callable[[str], str] | None = None,
+) -> SourceSpan | None:
+    if r.kind == "figure":
+        return locate_figure(tex_dir, r.figure, pdf, r.page, r.point, read)
+    if r.kind == "region":
+        return locate_region(pdf, r.page, r.point, read) if pdf and r.page and r.point else None
+    return locate(
+        tex_dir, r.quote or "", r.prefix, r.suffix, pdf=pdf, page=r.page, point=r.point, read=read
+    )
 
 
 # ---- LLM edit ------------------------------------------------------------------
@@ -398,12 +534,23 @@ def _window(src: str, span: SourceSpan, context: int) -> tuple[int, int, str]:
 
 
 def llm_messages(
-    src: str, span: SourceSpan, instruction: str, context: int = 6
+    src: str,
+    span: SourceSpan,
+    instruction: str,
+    context: int = 6,
+    kind: str = "text",
+    utterance: str = "",
 ) -> list[dict[str, str]]:
     _, _, numbered = _window(src, span, context)
+    what = {
+        "figure": "They pointed at a figure; its LaTeX environment",
+        "region": "They boxed a region of the page; the source line it comes from",
+    }.get(kind, "The span they marked")
+    said = f"What they said: {instruction!r}\n"
+    if utterance and utterance.strip() != instruction.strip():
+        said += f"(One part of a longer remark: {utterance!r}. Act only on the part above.)\n"
     user = (
-        f"What they said: {instruction!r}\n"
-        f"The span they marked (as it reads in the source, "
+        f"{said}{what} (as it reads in the source, "
         f"lines {span.line_start}-{span.line_end}):\n"
         f"{span.text}\n\nSource window from {Path(span.file).name}:\n{numbered}"
     )
@@ -433,10 +580,14 @@ def propose(
     instruction: str,
     complete: Callable[[list[dict[str, str]]], str],
     context: int = 6,
+    kind: str = "text",
+    utterance: str = "",
 ) -> Proposal:
     s, e, _ = _window(src, span, context)
     try:
-        reply = _parse_json(complete(llm_messages(src, span, instruction, context)))
+        reply = _parse_json(
+            complete(llm_messages(src, span, instruction, context, kind, utterance))
+        )
     except Exception as exc:  # noqa: BLE001 - report, don't crash a batch
         return Proposal(span.file, span, instruction, [], "", "", src, f"LLM reply unusable: {exc}")
     edits = [

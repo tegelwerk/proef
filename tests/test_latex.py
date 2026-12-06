@@ -12,6 +12,9 @@ from glossy import latex as lx
 
 PAPER = Path(__file__).parents[1] / "toys" / "pdf-annotate" / "paper"
 ANATOMY = (PAPER / "sections" / "anatomy.tex").read_text()
+CAP_LINE = next(
+    k for k, ln in enumerate(ANATOMY.split("\n"), 1) if ln.startswith("A cap of sclerenchyma")
+)
 
 
 def test_plain_text_drops_comments_citations_and_math() -> None:
@@ -41,7 +44,7 @@ def test_pdf_quirks_ligatures_hyphenation_dashes() -> None:
 
 def test_repeated_quote_is_disambiguated_by_context_and_line() -> None:
     sp = lx.locate_in(ANATOMY, "phloem", prefix="outside the ", suffix=" of most bundles")
-    assert sp and sp.line_start == 6
+    assert sp and sp.line_start == CAP_LINE
     sp = lx.locate_in(ANATOMY, "phloem", near_line=3)
     assert sp and sp.line_start == 3
 
@@ -98,7 +101,7 @@ def test_propose_applies_literal_edits_inside_the_window() -> None:
         "-A cap of sclerenchyma fibers sits" in p.diff
         and "+A cap of sclerenchyma fibres sit" in p.diff
     )
-    assert "   6| A cap of sclerenchyma" in llm.seen[0][1]["content"]
+    assert f"{CAP_LINE:4d}| A cap of sclerenchyma" in llm.seen[0][1]["content"]
 
 
 def test_propose_rejects_edits_that_do_not_match_once() -> None:
@@ -135,7 +138,10 @@ def test_round_trip_from_a_pdf_word_to_its_source(tmp_path: Path) -> None:
     (req,) = lx.requests_from_annotations([ann])
     sp = lx.locate(paper, req.quote, pdf=paper / "main.pdf", page=req.page, point=req.point)
     assert sp and sp.file.endswith("sections/anatomy.tex")
-    assert sp.synctex_line == 6 and sp.line_start == 6 and sp.text == "phloem"
+    assert sp.synctex_line == CAP_LINE and sp.line_start == CAP_LINE and sp.text == "phloem"
+    # and Figure 2 (a vector PDF on page 2), by its caption number through main.aux
+    fig = lx.locate_figure(paper, "2", pdf=paper / "main.pdf", page=2, point=(300.0, 300.0))
+    assert fig and fig.file.endswith("main.tex") and "\\label{fig:vessels}" in fig.text
 
 
 def test_second_edit_in_a_file_sees_the_first(tmp_path: Path) -> None:
@@ -154,3 +160,77 @@ def test_second_edit_in_a_file_sees_the_first(tmp_path: Path) -> None:
         read(sp2.file), sp2, "bigger", fake_llm([{"old": "large", "new": "very large"}])
     )
     assert p2.new_source == "Line\none.\nThe cortex is parenchyma.\nThe pith is very large.\n"
+
+
+def test_figure_number_finds_its_environment_through_the_aux_labels(tmp_path: Path) -> None:
+    (tmp_path / "a.tex").write_text(
+        "\\section{Intro}\\label{sec:intro}\nText.\n"
+        "\\begin{figure}\n\\includegraphics{x}\n\\caption{A}\\label{fig:a}\n\\end{figure}\n"
+        "\\begin{figure*}\n\\includegraphics{y}\n\\caption{B}\n\\label{fig:b}\n\\end{figure*}\n"
+    )
+    # section 1 and figure 1 share the number: only the label inside a figure counts
+    (tmp_path / "a.aux").write_text(
+        "\\newlabel{sec:intro}{{1}{1}}\n\\newlabel{fig:a}{{1}{1}}\n\\newlabel{fig:b}{{2}{1}{}{figure.2}{}}\n"
+    )
+    sp = lx.locate_figure(tmp_path, "2")
+    assert sp and sp.method == "aux-label"
+    assert (
+        sp.text.startswith("\\begin{figure*}")
+        and "fig:b" in sp.text
+        and sp.text.endswith("\\end{figure*}")
+    )
+    assert lx.locate_figure(tmp_path, "1").text.count("fig:a") == 1
+    assert lx.locate_figure(tmp_path, "3") is None
+
+
+def test_clause_annotation_with_text_and_figure_targets() -> None:
+    ann = {
+        "type": "Annotation",
+        "body": {"type": "TextualBody", "value": "and this figure needs a scale bar"},
+        "glossy:utterance": {
+            "text": "this sentence is too long, and this figure needs a scale bar"
+        },
+        "target": [
+            {
+                "glossy:kind": "figure",
+                "glossy:figure": {"id": "fig:1", "number": "1"},
+                "selector": [
+                    {"type": "FragmentSelector", "value": "page=1&viewrect=200,140,150,150"}
+                ],
+            },
+            {
+                "glossy:kind": "region",
+                "glossy:figure": {"id": "fig:1", "number": "1"},
+                "selector": [
+                    {"type": "FragmentSelector", "value": "page=1&viewrect=210,150,20,20"}
+                ],
+            },
+            {
+                "glossy:kind": "region",
+                "glossy:figure": None,
+                "selector": [
+                    {"type": "FragmentSelector", "value": "page=1&viewrect=80,600,100,30"}
+                ],
+            },
+        ],
+    }
+    reqs = lx.requests_from_annotations([ann])
+    assert [(r.kind, r.figure, r.point) for r in reqs] == [
+        ("figure", "1", (275.0, 215.0)),
+        ("figure", "1", (220.0, 160.0)),
+        ("region", None, (130.0, 615.0)),
+    ]
+    assert reqs[0].utterance.startswith("this sentence")
+
+
+def test_llm_is_told_it_is_one_clause_of_a_longer_remark() -> None:
+    sp = lx.locate_in(ANATOMY, "sclerenchyma fibers", file="anatomy.tex")
+    msg = lx.llm_messages(
+        ANATOMY,
+        sp,
+        "this should say fibres",
+        utterance="this should say fibres, and this figure is too small",
+    )
+    assert "Act only on the part above" in msg[1]["content"]
+    fig = lx.SourceSpan("anatomy.tex", 0, 10, 6, 12, "\\begin{figure}", "aux-label", 1.0)
+    assert "pointed at a figure" in lx.llm_messages(ANATOMY, fig, "x", kind="figure")[1]["content"]
