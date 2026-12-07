@@ -33,7 +33,16 @@ glossy-tex check --router editor/router.yaml
 cd editor/dashboard && npm install && cd ../..
 ```
 
-Then run three processes, one per terminal, with the virtual environment active in the first two:
+Then start everything with one script from the repository root:
+
+```bash
+./start_all.sh            # Tiled, GLOSSY, the editor API and the dashboard; Ctrl-C stops all
+./start_all.sh --check    # only check that everything is installed
+```
+
+Settings (ports, Tiled data folder, transcriber, router file, projects folder, log folder) are at the top of `start_all.sh`; each can also be overridden for one run, e.g. `GLOSSY_MOCK=1 EDITOR_ROUTER=mock ./start_all.sh`. The CBorg key is taken from `CBORG_API_KEY`, or from `~/.cborg_api_key` (one line, `chmod 600`). Tiled keeps its catalog in `~/glossy-data/tiled`, with an API key generated on first start; logs go to `~/glossy-data/logs`.
+
+Or run the processes by hand, one per terminal, with the virtual environment active in the first two:
 
 ```bash
 glossy serve --memory --transcriber mlx-whisper --port 8443      # push-to-talk (GLOSSY)
