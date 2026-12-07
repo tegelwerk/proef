@@ -84,6 +84,8 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 
 **Berkeley Lab CBorg.** `router.cborg.yaml` routes everything through CBorg (`export CBORG_API_KEY=...`, then `--router editor/router.cborg.yaml`). CBorg is a LiteLLM proxy, so each model is `litellm_proxy/<CBorg model name>` with `api_base: https://api.cborg.lbl.gov`.
 
+**Choosing a model.** `glossy-tex bench --router editor/router.cborg.yaml --repeats 3` runs ten edit tasks on the sample paper through each alias and prints how often the reply was valid, right and left the LaTeX intact, with the median time per reply.
+
 LiteLLM is capped below 1.96: later releases require `pydantic-settings>=2.14.1`, which Tiled 0.2 does not allow, and both live in one environment here.
 
 ## How a remark becomes an edit
