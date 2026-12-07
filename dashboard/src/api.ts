@@ -33,10 +33,25 @@ export type Proposal = {
   error?: string | null;
   commit?: string | null;
   clauses?: string[]; // the parts of the remark, when it had several
-  warnings?: string[]; // places of the remark that could not be found in the sources
-  parts?: { file: string; line_start: number; line_end: number; diff: string; error?: string | null }[];
+  warnings?: string[]; // places not found, and what a region rewrite lost or invented
+  parts?: {
+    file: string;
+    line_start: number;
+    line_end: number;
+    diff: string;
+    error?: string | null;
+    edits?: { old: string; new: string }[];
+    region?: string;
+    where?: "replace" | "start" | "end";
+  }[];
+  region?: string | null; // "section 2 Anatomy", "the abstract", "the marked text"
+  op?: string | null; // summarize, expand, rewrite, draft, edit
+  where?: "replace" | "start" | "end" | null;
+  material?: string[]; // inbox items written from
   usage?: { prompt_tokens: number; completion_tokens: number; cached_tokens: number; cache_write_tokens: number } | null;
 };
+export type InboxItem = { id: string; n: number; name: string; title: string; origin: string; chars: number; words: number; created: number };
+export type OutlineRow = { key: string; label: string; file: string; start: number; end: number; line_start: number; line_end: number; words: number };
 export type PaperContextView = {
   style_file: string | null;
   style: string;
@@ -102,6 +117,12 @@ export const api = {
   accept: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/accept`),
   reject: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/reject`),
   history: (name: string) => call<Commit[]>("GET", `${P(name)}/history`),
+  inbox: (name: string) => call<InboxItem[]>("GET", `${P(name)}/inbox`),
+  inboxAdd: (name: string, text: string, title = "", origin = "pasted") =>
+    call<InboxItem>("POST", `${P(name)}/inbox`, { text, title, origin }),
+  inboxGet: (name: string, id: string) => call<InboxItem & { text: string }>("GET", `${P(name)}/inbox/${id}`),
+  inboxDelete: (name: string, id: string) => call<{ deleted: string }>("DELETE", `${P(name)}/inbox/${id}`),
+  outline: (name: string) => call<OutlineRow[]>("GET", `${P(name)}/outline`),
   commit: (name: string, message: string) =>
     call<{ commit: string | null }>("POST", `${P(name)}/commit`, undefined, { message }),
 };

@@ -12,6 +12,8 @@ export type SourceSelection = { from: number; to: number; text: string; line: nu
 
 export type SourceEditorHandle = {
   selection: () => SourceSelection | null;
+  cursor: () => { pos: number; line: number; focused: boolean } | null;
+  select: (from: number, to: number) => void;
   goToLine: (line: number) => void;
   cursorLine: () => number;
   flash: (from: number, to: number) => void;
@@ -96,6 +98,19 @@ const SourceEditor = forwardRef<SourceEditorHandle, Props>(function SourceEditor
   }, [text, path]);
 
   useImperativeHandle(ref, () => ({
+    cursor() {
+      const v = view.current;
+      if (!v) return null;
+      const head = v.state.selection.main.head;
+      return { pos: head, line: v.state.doc.lineAt(head).number, focused: v.hasFocus };
+    },
+    select(from: number, to: number) {
+      const v = view.current;
+      if (!v) return;
+      const a = Math.max(0, Math.min(from, v.state.doc.length)), b = Math.max(a, Math.min(to, v.state.doc.length));
+      v.dispatch({ selection: { anchor: a, head: b }, effects: EditorView.scrollIntoView(a, { y: "start" }) });
+      v.focus();
+    },
     selection() {
       const v = view.current;
       if (!v) return null;

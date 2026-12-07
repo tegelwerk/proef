@@ -10,6 +10,13 @@ target becomes a request:
 - a selection in the source editor ("glossy:kind": "source"): the characters
   are known already; the quote is checked against the current file.
 
+Two more kinds of target are not places: an Inbox item ("glossy:kind":
+"inbox") is material to write from, and the editor cursor ("glossy:kind":
+"cursor") is where new text may go. A remark that marked no place names one
+("summarize section 2"); regions.py finds it and writes the whole region.
+Large selections, summarize/expand/rewrite requests and anything written from
+Inbox material take that region path too; small changes stay literal edits.
+
 The LLM proposes literal replacements inside a window around that span. A
 proposal records the file version it was made against. Accepting applies it
 only if the edits still apply cleanly to the file as it is now; then the file
@@ -19,6 +26,7 @@ is written and committed.
 from __future__ import annotations
 
 import difflib
+import re
 import time
 import uuid
 from pathlib import Path
@@ -26,8 +34,13 @@ from typing import Any
 
 from glossy import latex as lx
 
+from . import inbox
+from . import regions as rg
 from .llm import Complete
 from .projects import Conflict, Project, version_of
+
+NOT_PLACES = ("inbox", "cursor")
+BIG_SPAN = 1500  # characters: a selection this long is rewritten as a region
 
 
 def _source_request(
@@ -71,6 +84,8 @@ def _requests(p: Project, ann: dict[str, Any]) -> list[tuple[lx.Request | None, 
     out: list[tuple[lx.Request | None, lx.SourceSpan | None, str | None]] = []
     pdf_targets = []
     for t in targets:
+        if t.get("glossy:kind") in NOT_PLACES:
+            continue
         if t.get("glossy:kind") == "source":
             r = _source_request(p, t, instruction, utterance)
             out.append((None, None, r) if isinstance(r, str) else (r[0], r[1], None))
@@ -81,6 +96,29 @@ def _requests(p: Project, ann: dict[str, Any]) -> list[tuple[lx.Request | None, 
         for req in lx.requests_from_annotations([one]):
             out.append((req, None, None))
     return out
+
+
+def _targets(ann: dict[str, Any]) -> list[dict[str, Any]]:
+    t = ann.get("target") or []
+    return t if isinstance(t, list) else [t]
+
+
+def _material_ids(p: Project, anns: list[dict[str, Any]], said: str) -> list[str]:
+    ids = [
+        str(t.get("glossy:item") or "")
+        for a in anns
+        for t in _targets(a)
+        if t.get("glossy:kind") == "inbox" and t.get("glossy:item")
+    ]
+    return list(dict.fromkeys(ids + inbox.named_in(p, said)))
+
+
+def _cursor(anns: list[dict[str, Any]]) -> tuple[str, int] | None:
+    for a in anns:
+        for t in _targets(a):
+            if t.get("glossy:kind") == "cursor" and t.get("source") is not None:
+                return str(t["source"]), int(t.get("glossy:position") or 0)
+    return None
 
 
 def _group_key(ann: dict[str, Any], k: int) -> str:
@@ -96,6 +134,7 @@ def propose_all(
     model: str,
     context: int = 6,
     paper: lx.PaperContext | None = None,
+    route: Complete | None = None,
 ) -> list[dict[str, Any]]:
     """One proposal per spoken remark, however many clauses and places it has.
 
@@ -133,7 +172,13 @@ def propose_all(
             "model": model,
             "status": "failed",
         }
+        said = utter or " ".join(c for c in clauses if c)
+        op = rg.detect_op(said)
         problems: list[str] = []
+        mat_ids = _material_ids(p, anns, said)
+        material, mat_names, mat_chars, mat_notes = inbox.render(p, mat_ids, complete) if mat_ids else ("", [], 0, [])
+        problems += mat_notes
+        paper_g = rg.with_material(paper, material)
         by_file: dict[str, list[lx.Item]] = {}
         kinds: list[str] = []
         for ann in anns:
@@ -151,37 +196,90 @@ def propose_all(
                 kinds.append(req.kind)
                 by_file.setdefault(span.file, []).append(lx.Item(span, req.instruction, kind))
         rec["kind"] = kinds[0] if len(set(kinds)) == 1 else ("mixed" if kinds else None)
-        if not by_file:
+        parts: list[dict[str, Any]] = []
+        n_items = sum(len(v) for v in by_file.values())
+        first_items = next(iter(by_file.values()), [])
+        big = n_items == 1 and (
+            len(first_items[0].span.text) > BIG_SPAN
+            or (op in ("summarize", "expand", "rewrite") and len(first_items[0].span.text) > 200)
+        )
+        if by_file and (mat_ids or big):
+            # the marked text as a region: written whole, possibly from material
+            f, items = next(iter(by_file.items()))
+            if len(by_file) > 1:
+                problems.append("several files marked; only " + p.rel(f) + " is rewritten")
+            whole = lx.combined_span(read(f), [it.span for it in items])
+            marked = rg.region_for_span(whole, p, "the marked text")
+            where = rg.detect_where(said, op)
+            rec["kind"] = "region"
+            parts.append(
+                rg.propose_region(
+                    p,
+                    marked,
+                    where,
+                    op or ("draft" if mat_ids else "edit"),
+                    said,
+                    complete,
+                    paper_g,
+                    mat_names,
+                    mat_chars,
+                )  # fmt: skip
+            )
+        elif by_file:
+            for f, items in by_file.items():
+                src = read(f)
+                items.sort(key=lambda it: it.span.start)
+                calls_before = len(getattr(complete, "calls", []))
+                prop = lx.propose_multi(src, items, complete, context=context, utterance=utter, paper=paper)
+                usage = (
+                    (getattr(complete, "calls", []) or [None])[-1]
+                    if len(getattr(complete, "calls", [])) > calls_before
+                    else None
+                )
+                parts.append(
+                    {
+                        "file": p.rel(f),
+                        "line_start": min(it.span.line_start for it in items),
+                        "line_end": max(it.span.line_end for it in items),
+                        "span": "\n…\n".join(it.span.text for it in items),
+                        "method": ", ".join(sorted({it.span.method for it in items})),
+                        "edits": prop.edits,
+                        "note": prop.note,
+                        "diff": prop.diff,
+                        "base_version": version_of(src),
+                        "error": prop.error,
+                        "usage": usage,
+                    }
+                )
+        else:
+            # no place marked: the remark names one, or the cursor, or the router picks
+            region = rg.resolve(p, said)
+            where = rg.detect_where(said, op)
+            cursor = _cursor(anns)
+            if region is None and cursor and (mat_ids or re.search(r"\b(here|there)\b", said.lower())):
+                region, where = rg.region_at_cursor(p, *cursor), "end"
+            if region is None and said.strip():
+                region, w2, op2 = rg.plan(p, said, route or complete, cursor, mat_names)
+                where, op = (w2 or where), (op or op2)
+            if region is None:
+                rec["error"] = "; ".join(
+                    problems
+                    + [
+                        "not sure which part of the paper this is about: select text, put the cursor "
+                        "there and say “here”, or name it (“section 2”, “the abstract”)"
+                    ]
+                )
+                props[rec["id"]] = rec
+                made.append(rec)
+                continue
+            rec["kind"] = "region"
+            op = op or ("draft" if where != "replace" else "edit")
+            parts.append(rg.propose_region(p, region, where, op, said, complete, paper_g, mat_names, mat_chars))
+        if not parts:
             rec["error"] = "; ".join(problems) or "nothing to edit"
             props[rec["id"]] = rec
             made.append(rec)
             continue
-        parts = []
-        for f, items in by_file.items():
-            src = read(f)
-            items.sort(key=lambda it: it.span.start)
-            calls_before = len(getattr(complete, "calls", []))
-            prop = lx.propose_multi(src, items, complete, context=context, utterance=utter, paper=paper)
-            usage = (
-                (getattr(complete, "calls", []) or [None])[-1]
-                if len(getattr(complete, "calls", [])) > calls_before
-                else None
-            )
-            parts.append(
-                {
-                    "file": p.rel(f),
-                    "line_start": min(it.span.line_start for it in items),
-                    "line_end": max(it.span.line_end for it in items),
-                    "span": "\n…\n".join(it.span.text for it in items),
-                    "method": ", ".join(sorted({it.span.method for it in items})),
-                    "edits": prop.edits,
-                    "note": prop.note,
-                    "diff": prop.diff,
-                    "base_version": version_of(src),
-                    "error": prop.error,
-                    "usage": usage,
-                }
-            )
         errors = [f"{pt['file']}: {pt['error']}" for pt in parts if pt["error"]]
         first = parts[0]
         rec.update(
@@ -193,10 +291,14 @@ def propose_all(
                 "line_end": first["line_end"],
                 "span": first["span"],
                 "method": first["method"],
+                "region": first.get("region"),
+                "op": first.get("op"),
+                "where": first.get("where"),
+                "material": mat_names,
                 "edits": [e for pt in parts for e in pt["edits"]],
                 "note": " ".join(pt["note"] for pt in parts if pt["note"]),
                 "diff": "".join(pt["diff"] for pt in parts),
-                "warnings": problems,
+                "warnings": problems + [w for pt in parts for w in pt.get("warnings", [])],
                 "usage": _sum_usage([pt["usage"] for pt in parts if pt.get("usage")]),
                 "error": "; ".join(errors) or None,
                 "status": "error" if errors else ("pending" if any(pt["edits"] for pt in parts) else "note"),

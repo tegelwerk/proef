@@ -2,6 +2,7 @@ import { Paper } from "@blueskyproject/finch";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import Diff from "../components/Diff";
+import ParaDiff, { isRegion, regionText } from "../components/ParaDiff";
 import { useEditor } from "../state";
 import { usageText } from "../usage";
 
@@ -41,16 +42,16 @@ export default function ReviewPage() {
               <button className="link" onClick={async () => { await ed.jumpTo(p.file!, p.line_start || 1); nav("/write"); }}>
                 {p.file}:{p.line_start}{p.line_end && p.line_end !== p.line_start ? `–${p.line_end}` : ""}
               </button>
-              <span className="muted small"> {p.kind} · found by {p.method} · {p.model}{usageText(p) ? ` · ${usageText(p)}` : ""}</span>
+              <span className="muted small"> {p.region ? regionText(p) : `${p.kind} · found by ${p.method}`} · {p.model}{usageText(p) ? ` · ${usageText(p)}` : ""}</span>
             </div>
           )}
           {(p.clauses?.length || 0) > 1 && (
             <ol className="clauses muted small">{p.clauses!.map((c, i) => <li key={i}>{c}</li>)}</ol>
           )}
-          {!!p.warnings?.length && <div className="warn small">Not found: {p.warnings.join("; ")}</div>}
+          {!!p.warnings?.length && <div className="warn small">Check: {p.warnings.join("; ")}</div>}
           {p.note && <div className="note">{p.note}</div>}
           {p.error && <div className="error">{p.error}</div>}
-          {p.diff && <Diff text={p.diff} />}
+          {p.diff && (isRegion(p) ? <ParaDiff proposal={p} /> : <Diff text={p.diff} />)}
           {p.status === "pending" && (
             <div className="actions">
               <button className="primary" onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.accept(p.id); }}>Accept</button>

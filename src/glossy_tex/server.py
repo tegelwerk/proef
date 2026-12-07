@@ -16,7 +16,9 @@ from pydantic import BaseModel
 
 from . import compile as tex
 from . import context as ctx
+from . import inbox
 from . import proposals as props
+from . import regions as rg
 from .llm import LLMError, MockLLM, RouterLLM
 from .llm import load as load_llm
 from .projects import Conflict, Project, ProjectError, ProjectStore
@@ -53,6 +55,12 @@ class SourcePoint(BaseModel):
     path: str
     line: int
     column: int = 0
+
+
+class InboxItem(BaseModel):
+    text: str
+    title: str = ""
+    origin: str = "pasted"
 
 
 class AnnotationBatch(BaseModel):
@@ -162,10 +170,61 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         except LLMError as e:
             raise HTTPException(400, str(e)) from e
         paper = ctx.paper_context(p, cache=getattr(model, "caching", False))
+        # routing a remark that names no place is a small call: a "fast" alias if there is one
+        aliases = getattr(model, "aliases", [])
+        route = model.completer("fast") if "fast" in aliases and body.model != "fast" else None
         made = props.propose_all(
-            p, body.annotations, complete, body.model or model.default, settings.context_lines, paper
+            p, body.annotations, complete, body.model or model.default, settings.context_lines, paper, route
         )
         return {"proposals": made}
+
+    @app.get("/projects/{name}/inbox", dependencies=[Depends(auth)])
+    def inbox_list(name: str) -> list[dict[str, Any]]:
+        return inbox.items(project(name))
+
+    @app.post("/projects/{name}/inbox", dependencies=[Depends(auth)])
+    def inbox_add(name: str, body: InboxItem) -> dict[str, Any]:
+        try:
+            return inbox.add(project(name), body.text, body.title, body.origin)
+        except inbox.InboxError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/projects/{name}/inbox/{item}", dependencies=[Depends(auth)])
+    def inbox_get(name: str, item: str) -> dict[str, Any]:
+        try:
+            row, text = inbox.get(project(name), item)
+        except inbox.InboxError as e:
+            raise HTTPException(404, str(e)) from e
+        return {**row, "text": text}
+
+    @app.delete("/projects/{name}/inbox/{item}", dependencies=[Depends(auth)])
+    def inbox_delete(name: str, item: str) -> dict[str, str]:
+        try:
+            inbox.delete(project(name), item)
+        except inbox.InboxError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"deleted": item}
+
+    @app.get("/projects/{name}/outline", dependencies=[Depends(auth)])
+    def outline(name: str) -> list[dict[str, Any]]:
+        """The parts of the paper a remark can name, with their place in the sources."""
+        paper = rg.Paper(project(name))
+        rows = []
+        for key, reg in paper.outline():
+            src = paper.text[reg.file]
+            rows.append(
+                {
+                    "key": key,
+                    "label": reg.label,
+                    "file": reg.file,
+                    "start": reg.start,
+                    "end": reg.end,
+                    "line_start": src.count("\n", 0, reg.start) + 1,
+                    "line_end": src.count("\n", 0, reg.end) + 1,
+                    "words": len(src[reg.start : reg.end].split()),
+                }
+            )
+        return rows
 
     @app.get("/projects/{name}/context", dependencies=[Depends(auth)])
     def context(name: str) -> dict[str, Any]:

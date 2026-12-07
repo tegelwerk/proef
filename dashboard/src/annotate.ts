@@ -8,6 +8,12 @@
 //   in the source);
 // - a PDF selection held when the key went down, for clauses with no target
 //   at all, so "fix the grammar" works without saying "this".
+//
+// Two more things travel with a remark without being places: the Inbox item
+// selected when the key went down (material to write from), and the editor
+// cursor (where new text goes when the remark says "here"). A remark with no
+// place at all is still sent, whole: it may name one ("summarize section 2"),
+// and the server finds it.
 
 import type { PdfPaneHandle, Target } from "./components/PdfPane";
 import type { Result } from "./voice";
@@ -15,6 +21,8 @@ import type { Result } from "./voice";
 export type PressContext = {
   editor?: { path: string; from: number; to: number; text: string; line: number } | null;
   pdf?: { item: string; text: string; page: number } | null;
+  cursor?: { path: string; pos: number; line: number; focused: boolean } | null;
+  inbox?: { id: string; name: string } | null;
 };
 
 export type Built = { annotations: Record<string, unknown>[]; targets: Target[]; untargeted: string[] };
@@ -79,5 +87,22 @@ export function buildAnnotations(r: Result, pdf: PdfPaneHandle | null): Built {
       "glossy:utterance": { id: r.utteranceId, text: r.text },
     });
   });
+  const extras: Record<string, unknown>[] = [];
+  if (ctx.inbox) extras.push({ "glossy:kind": "inbox", "glossy:item": ctx.inbox.id, "glossy:name": ctx.inbox.name });
+  if (!annotations.length && r.text.trim()) {
+    if (ctx.cursor) extras.push({ "glossy:kind": "cursor", source: ctx.cursor.path, "glossy:position": ctx.cursor.pos });
+    annotations.push({
+      "@context": "http://www.w3.org/ns/anno.jsonld",
+      id: `urn:glossy:${r.utteranceId}:0`,
+      type: "Annotation",
+      motivation: "editing",
+      created: new Date().toISOString(),
+      body: { type: "TextualBody", value: r.text, purpose: "editing" },
+      target: extras,
+      "glossy:utterance": { id: r.utteranceId, text: r.text },
+    });
+    return { annotations, targets: all, untargeted: [] };
+  }
+  for (const a of annotations) (a.target as unknown[]).push(...extras);
   return { annotations, targets: all, untargeted };
 }

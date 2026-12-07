@@ -54,8 +54,8 @@ type Editor = {
   updateRemark: (id: string, r: Partial<Remark>) => void;
   message: string | null;
   say: (m: string | null) => void;
-  jump: { path: string; line: number; n: number } | null;
-  jumpTo: (path: string, line: number) => Promise<void>;
+  jump: { path: string; line: number; n: number; from?: number; to?: number } | null;
+  jumpTo: (path: string, line: number, range?: { from: number; to: number }) => Promise<void>;
 };
 
 const Ctx = createContext<Editor | null>(null);
@@ -81,7 +81,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [remarks, setRemarks] = useState<Remark[]>([]);
   const [message, say] = useState<string | null>(null);
-  const [jump, setJump] = useState<{ path: string; line: number; n: number } | null>(null);
+  const [jump, setJump] = useState<{ path: string; line: number; n: number; from?: number; to?: number } | null>(null);
   const textRef = useRef(text);
   textRef.current = text;
 
@@ -227,12 +227,12 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   );
 
   const jumpTo = useCallback(
-    async (p: string, line: number) => {
+    async (p: string, line: number, range?: { from: number; to: number }) => {
       if (p !== path) {
         if (dirty && !(await save())) return;
         await openFile(p);
       }
-      setJump({ path: p, line, n: Date.now() });
+      setJump({ path: p, line, n: Date.now(), ...(range || {}) });
     },
     [path, dirty, save, openFile],
   );

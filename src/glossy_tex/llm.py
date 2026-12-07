@@ -42,12 +42,12 @@ class Completer:
     """A callable that sends messages and returns the reply text; ``calls``
     keeps the token usage of each call (prompt, completion, cached)."""
 
-    def __init__(self, fn: Callable[[list[dict[str, Any]]], tuple[str, dict[str, Any]]]):
+    def __init__(self, fn: Callable[..., tuple[str, dict[str, Any]]]):
         self._fn = fn
         self.calls: list[dict[str, Any]] = []
 
-    def __call__(self, messages: list[dict[str, Any]]) -> str:
-        text, usage = self._fn(messages)
+    def __call__(self, messages: list[dict[str, Any]], max_tokens: int | None = None) -> str:
+        text, usage = self._fn(messages, max_tokens=max_tokens) if max_tokens else self._fn(messages)
         self.calls.append(usage)
         return text
 
@@ -91,7 +91,7 @@ class MockLLM:
         return {"mock": True, "default": "mock", "aliases": [{"alias": "mock", "model": "none (no edits proposed)"}]}
 
     def completer(self, alias: str | None = None) -> Completer:
-        def complete(messages: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+        def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> tuple[str, dict[str, Any]]:
             said = str(messages[-1]["content"]).split("\n", 1)[0]
             return json.dumps({"edits": [], "note": f"mock model: no edit proposed for {said}"}), {}
 
@@ -138,9 +138,10 @@ class RouterLLM:
         if name not in self.aliases:
             raise LLMError(f"unknown model alias {name!r}; have {self.aliases}")
 
-        def complete(messages: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+        def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> tuple[str, dict[str, Any]]:
             msgs = messages if self.caching else strip_cache_control(messages)
-            r = self.router().completion(model=name, messages=msgs, temperature=0)
+            extra = {"max_tokens": max_tokens} if max_tokens else {}
+            r = self.router().completion(model=name, messages=msgs, temperature=0, **extra)
             return str(r.choices[0].message.content), {"alias": name, **_usage(r)}
 
         return Completer(complete)

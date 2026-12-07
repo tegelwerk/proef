@@ -8,6 +8,7 @@ import type { Proposal } from "../api";
 import { useEditor } from "../state";
 import { usageText } from "../usage";
 import Diff from "./Diff";
+import ParaDiff, { isRegion, regionText } from "./ParaDiff";
 
 const OPEN = new Set(["pending", "note"]);
 
@@ -56,7 +57,9 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
             {current.file}:{current.line_start}
           </button>
         )}
-        <span className="muted small" title={usageText(current)}>{current.kind} · {current.model}</span>
+        <span className="muted small" title={usageText(current)}>
+          {current.region ? regionText(current) : current.kind} · {current.model}
+        </span>
         <span className="queue-pos muted small">
           {queue.length > 1 ? `${(skip % queue.length) + 1} of ${queue.length} open` : "1 open"}
         </span>
@@ -65,9 +68,9 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
         {(current.clauses?.length || 0) > 1 && (
           <ol className="clauses muted small">{current.clauses!.map((c, i) => <li key={i}>{c}</li>)}</ol>
         )}
-        {!!current.warnings?.length && <div className="warn small">Not found: {current.warnings.join("; ")}</div>}
+        {!!current.warnings?.length && <div className="warn small">Check: {current.warnings.join("; ")}</div>}
         {current.note && <div className="note">{current.note}</div>}
-        {current.diff && <Diff text={current.diff} compact />}
+        {current.diff && (isRegion(current) ? <ParaDiff proposal={current} /> : <Diff text={current.diff} compact />)}
       </div>
       <div className="actions">
         {isNote ? (

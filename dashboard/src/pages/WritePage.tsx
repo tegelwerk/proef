@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, type PdfBox, type Proposal } from "../api";
+import { api, type InboxItem, type OutlineRow, type PdfBox, type Proposal } from "../api";
 import { buildAnnotations, type PressContext } from "../annotate";
 import ActionPanel from "../components/ActionPanel";
+import Inbox from "../components/Inbox";
 import PdfPane, { type PdfPaneHandle } from "../components/PdfPane";
 import SourceEditor, { type SourceEditorHandle } from "../components/SourceEditor";
 import { useEditor } from "../state";
@@ -20,6 +21,11 @@ export default function WritePage() {
   const [pdfStatus, setPdfStatus] = useState("");
   const [zoom, setZoom] = useState(1);
   const [boxes, setBoxes] = useState<PdfBox[]>([]);
+  const [material, setMaterial] = useState<InboxItem | null>(null);
+  const materialRef = useRef<InboxItem | null>(null);
+  materialRef.current = material;
+  const [side, setSide] = useState<"heard" | "inbox">("heard");
+  const [outline, setOutline] = useState<OutlineRow[]>([]);
   const { project, settings } = ed;
   const edRef = useRef(ed);
   edRef.current = ed;
@@ -31,7 +37,7 @@ export default function WritePage() {
     const built = buildAnnotations(r, pdf.current);
     built.targets.forEach((t) => pdf.current?.markLinked(t));
     if (!built.annotations.length) {
-      e.updateRemark(r.utteranceId, { text: r.text, status: "nothing selected or pointed at: select text, or say “this” while pointing" });
+      e.updateRemark(r.utteranceId, { text: r.text, status: "nothing heard" });
       return;
     }
     e.updateRemark(r.utteranceId, { text: r.text, status: `${built.annotations.length} remark(s) → asking ${e.settings.model || e.config?.llm.default || "the model"}…` });
@@ -74,7 +80,11 @@ export default function WritePage() {
         const sel = source.current?.selection();
         const path = edRef.current.path;
         if (sel && path) ctx.editor = { path, ...sel };
+        const cur = source.current?.cursor();
+        if (cur && path) ctx.cursor = { path, ...cur };
         ctx.pdf = pdf.current?.selection() || null;
+        const m = materialRef.current;
+        ctx.inbox = m ? { id: m.id, name: m.name } : null;
         return ctx as Record<string, unknown>;
       },
     });
@@ -101,8 +111,16 @@ export default function WritePage() {
 
   // ---- jumps between source and PDF ---------------------------------------------------
   useEffect(() => {
-    if (ed.jump && ed.jump.path === ed.path) source.current?.goToLine(ed.jump.line);
+    if (!ed.jump || ed.jump.path !== ed.path) return;
+    if (ed.jump.from !== undefined && ed.jump.to !== undefined) source.current?.select(ed.jump.from, ed.jump.to);
+    else source.current?.goToLine(ed.jump.line);
   }, [ed.jump, ed.path]);
+
+  // the parts of the paper (sections, abstract): click to select one whole
+  useEffect(() => {
+    if (!project) return;
+    api.outline(project.name).then(setOutline, () => setOutline([]));
+  }, [project, ed.version, ed.pdfVersion]);
 
   const toSource = async (page: number, x: number, y: number) => {
     if (!project) return;
@@ -160,7 +178,21 @@ export default function WritePage() {
               {f.path}{f.main ? " ★" : ""}
             </button>
           ))}
-          {figures.length > 0 && <div className="muted small">figures</div>}
+          {outline.length > 0 && <div className="muted small side-head">sections</div>}
+          {outline.map((o) => (
+            <button
+              key={`${o.file}:${o.start}`}
+              className="outline-row"
+              title={`select ${o.label} (${o.words} words), then talk: “summarize this”`}
+              onClick={async () => {
+                if (o.file !== ed.path && !(await ed.save())) return;
+                await ed.jumpTo(o.file, o.line_start, { from: o.start, to: o.end });
+              }}
+            >
+              {o.key === "abstract" ? "Abstract" : o.label.replace(/^section /, "")}
+            </button>
+          ))}
+          {figures.length > 0 && <div className="muted small side-head">figures</div>}
           {figures.map((f) => <div key={f.path} className="muted small">{f.path}</div>)}
         </aside>
         <section className="source">
@@ -194,17 +226,34 @@ export default function WritePage() {
       </div>
       <div className="bottom">
         <ActionPanel onGoTo={goToProposal} />
-        <div className="remarks">
-          <div className="muted small heard">Heard</div>
-          {ed.remarks.slice(0, 6).map((r) => (
-            <div key={r.id} className="remark">
-              <span className="said">“{r.text}”</span> <span className="muted">{r.status}</span>
-            </div>
-          ))}
-          {!ed.remarks.length && (
-            <div className="muted small">
-              Select text (in the PDF or the source) or point at it, hold {keyName} and say what should change. Shift-drag draws a box on a figure.
-              Double-click the PDF to jump to the source; ⌘/Ctrl-J shows the cursor line in the PDF; ⌘/Ctrl-Enter compiles.
+        <div className="side-panel">
+          <div className="tabs">
+            <button className={side === "heard" ? "active" : ""} onClick={() => setSide("heard")}>Heard</button>
+            <button className={side === "inbox" ? "active" : ""} onClick={() => setSide("inbox")}>
+              Inbox{material ? ` · ${material.name}` : ""}
+            </button>
+            {material && (
+              <button className="link small" title="stop using this material" onClick={() => setMaterial(null)}>
+                ×
+              </button>
+            )}
+          </div>
+          {side === "inbox" ? (
+            <Inbox project={project.name} active={material?.id || null} onActive={setMaterial} />
+          ) : (
+            <div className="remarks">
+              {ed.remarks.slice(0, 6).map((r) => (
+                <div key={r.id} className="remark">
+                  <span className="said">“{r.text}”</span> <span className="muted">{r.status}</span>
+                </div>
+              ))}
+              {!ed.remarks.length && (
+                <div className="muted small">
+                  Select text (in the PDF or the source) or point at it, hold {keyName} and say what should change. Shift-drag draws a box on a figure.
+                  Bigger: name it (“summarize section 2”, “condense the abstract to 150 words”) or click a section on the left first.
+                  Material from elsewhere goes in the Inbox. Double-click the PDF to jump to the source; ⌘/Ctrl-J shows the cursor line in the PDF.
+                </div>
+              )}
             </div>
           )}
         </div>

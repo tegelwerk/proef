@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "test": "node --test --experimental-strip-types src/wordDiff.test.ts"
+    "test": "node --test --experimental-strip-types src/wordDiff.test.ts src/paraDiff.test.ts"
   },
   "dependencies": {
     "@blueskyproject/finch": "^0.1.13",

@@ -559,12 +559,13 @@ class PaperContext:
     paper: str = ""
     decisions: str = ""
     cache: bool = True
+    material: str = ""  # outside text the author supplied for this request (cached on its own)
 
 
-def system_message(ctx: PaperContext | None) -> dict[str, Any]:
+def system_message(ctx: PaperContext | None, base: str = SYSTEM) -> dict[str, Any]:
     if ctx is None:
-        return {"role": "system", "content": SYSTEM}
-    stable = SYSTEM
+        return {"role": "system", "content": base}
+    stable = base
     if ctx.style.strip():
         stable += "\n\n# House style for this paper (follow it in every edit)\n" + ctx.style.strip()
     blocks: list[dict[str, Any]] = [{"type": "text", "text": stable}]
@@ -578,6 +579,12 @@ def system_message(ctx: PaperContext | None) -> dict[str, Any]:
         )
     if ctx.cache:
         blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    if ctx.material.strip():
+        # its own cache breakpoint: follow-up remarks about the same material reuse it
+        head = "# Material supplied by the author\n"
+        blocks.append({"type": "text", "text": head + ctx.material.strip()})
+        if ctx.cache:
+            blocks[-1]["cache_control"] = {"type": "ephemeral"}
     if ctx.decisions.strip():
         blocks.append(
             {

@@ -57,7 +57,7 @@ code { font-size: 12px; }
 ::highlight(glossy-hover) { background-color: #fde68a99; }
 ::highlight(glossy-link) { background-color: #93c5fd99; }
 
-.bottom { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 8px; height: 230px; flex: none; }
+.bottom { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 8px; height: 260px; flex: none; }
 .remarks { overflow: auto; font-size: 13px; border: 1px solid var(--rule); border-radius: 8px; padding: 6px 8px; background: white; }
 .remarks .heard { text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 2px; }
 .action-panel { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--rule); border-left: 4px solid var(--accent); border-radius: 8px; padding: 6px 10px; background: white; }
@@ -112,3 +112,35 @@ mark.word-add { background: #abefc6; color: #05603a; text-decoration: underline;
 
 .clauses { margin: 2px 0 4px 18px; padding: 0; }
 .warn { color: #b54708; margin: 2px 0; }
+
+/* ---- sections in the side bar ---------------------------------------------------- */
+.files .side-head { margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }
+.files button.outline-row { color: #344054; }
+.files button.outline-row:hover { background: #f2f4f7; }
+
+/* ---- heard / inbox ------------------------------------------------------------------ */
+.side-panel { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--rule); border-radius: 8px; background: white; }
+.side-panel .tabs { display: flex; gap: 2px; align-items: center; padding: 4px 6px 0; border-bottom: 1px solid var(--rule); }
+.side-panel .tabs button:not(.link) { border: none; background: none; padding: 4px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; border-bottom: 2px solid transparent; color: #475467; }
+.side-panel .tabs button.active { border-bottom-color: var(--accent); color: var(--ink); font-weight: 600; }
+.side-panel .remarks { border: none; border-radius: 0; flex: 1; }
+.inbox { flex: 1; overflow: auto; padding: 6px 8px; font-size: 13px; }
+.inbox.over { outline: 2px dashed var(--accent); outline-offset: -4px; background: #eef4ff; }
+.inbox textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; border: 1px solid var(--rule); border-radius: 6px; padding: 4px 6px; resize: vertical; background: white; }
+.inbox-bar { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.inbox-bar button, .inbox-bar .file-pick { padding: 3px 10px; border: 1px solid var(--rule); border-radius: 6px; background: white; cursor: pointer; font-size: 12px; }
+.inbox-items { list-style: none; margin: 4px 0 0; padding: 0; }
+.inbox-items li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 3px 4px; border-radius: 6px; }
+.inbox-items li.active { background: #e0e7ff; }
+.inbox-items .pick { flex: 1; min-width: 0; text-align: left; border: none; background: none; cursor: pointer; padding: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-items .title { color: #475467; }
+.inbox-preview { flex-basis: 100%; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; background: #f9fafb; border: 1px solid var(--rule); border-radius: 6px; padding: 4px 6px; margin: 2px 0 4px; }
+
+/* ---- paragraph view of region rewrites ---------------------------------------------- */
+.paradiff { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 4px 0 8px; font-size: 13px; line-height: 1.45; }
+.paradiff .para { white-space: pre-wrap; padding: 4px 6px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.paradiff .para.old { background: #fff5f5; }
+.paradiff .para.new { background: #f3fbf5; }
+.paradiff .para.same { color: #667085; }
+.paradiff .para.empty { background: #f9fafb; }
+.paradiff .fold { grid-column: 1 / -1; border: none; background: #f2f4f7; border-radius: 4px; color: #475467; cursor: pointer; font-size: 12px; padding: 2px 6px; text-align: left; }

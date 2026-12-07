@@ -72,6 +72,7 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 | Projects | `~/glossy-tex-projects/<name>` (change with `--projects` or `GLOSSY_TEX_PROJECTS`). Each is a git repository. |
 | Build output | `<project>/.build/` (PDF, SyncTeX, aux, log). Ignored by git. |
 | Annotations and proposals | `<project>/.glossy-tex/`. Ignored by git, so a paper's history holds only the paper. |
+| Inbox material | `<project>/.glossy-tex/inbox/`. Ignored by git: pasted reviews, notes and PDFs stay on this machine. |
 | Settings (push key, model alias, mock speech) | This browser's local storage. |
 
 **Overleaf projects.** Clone the project with Overleaf's Git integration, create a project here by copying that folder, and push the commits back when done.
@@ -106,6 +107,18 @@ Every remark is sent with three layers of context before the source window. **Lo
 3. **Recent decisions:** the last eight edits you accepted or rejected on this paper, so the model follows your lead.
 
 **Prompt caching.** Layers 1 and 2 are the stable start of every request and are marked for prompt caching (Anthropic-style `cache_control`, passed through LiteLLM), so repeated remarks reuse them at a fraction of the cost. Each proposal records its token use; the Review page shows, for example, "4.1k tokens in (3.2k from cache)". If you never see "from cache" when using CBorg, caching isn't being passed through for that model. Set `prompt_caching: false` in the router file if a provider rejects the markers.
+
+## Bigger edits: sections, the abstract, outside material
+
+A selection is not the only way to say what a remark is about.
+
+- **Name it.** With nothing selected, say "summarize section 2", "expand the discussion", "condense the abstract to 150 words", "rewrite the first paragraph of the introduction" or "add a paragraph at the end of section 3.1". Sections are numbered as LaTeX numbers them, following `\input`. A remark that names nothing recognisable goes to a short routing call (the `fast` alias if the router has one) that picks the part from the outline.
+- **Click it.** The **Sections** list on the left of the Write page selects a whole section in the source; then say "summarize this".
+- **The Inbox.** Paste text or drop files (text, Markdown, LaTeX, BibTeX, CSV, PDF) on the **Inbox** tab. Each item gets a spoken name ("inbox 1"). Say "summarize inbox 1 at the end of the introduction", or click an item, put the cursor where the text should go and say "draft a paragraph from this here". Material up to about 360k characters (about 100k tokens; `GLOSSY_TEX_MATERIAL_CHARS`) goes to the model whole and is cached as its own block, so follow-up remarks about it are cheap. Longer material is condensed part by part first; the digest is kept and reused.
+
+For these, the model writes only the new text of the region; the editor knows the old text, so the edit is exact. The reply's length limit scales with the task, and a region too long to rewrite in one reply is refused with a request to name a subsection. Selections over about 1,500 characters, and "summarize/expand/rewrite this" on a paragraph or more, take the same path.
+
+After the model replies, the editor checks what a rewrite lost or invented: dropped `\label`, `\cite` and `\ref`, fewer formulas, and citation keys that are not in your bibliography. These show as **Check:** lines on the proposal. Region proposals are shown paragraph by paragraph, before and after side by side, with unchanged paragraphs folded. Accept is all-or-nothing and one commit, as for any edit.
 
 ## How a remark becomes an edit
 
