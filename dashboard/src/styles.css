@@ -75,7 +75,10 @@ code { font-size: 12px; }
 .actions button, .review-bar button { padding: 4px 12px; border: 1px solid var(--rule); border-radius: 6px; background: white; cursor: pointer; }
 .actions button.primary { background: var(--accent); color: white; border-color: var(--accent); }
 .diff { background: #f8fafc; border: 1px solid #eef2f6; border-radius: 6px; padding: 8px; font-size: 12px; overflow: auto; white-space: pre-wrap; }
-.diff-add { background: #dcfce7; display: block; } .diff-del { background: #fee4e2; display: block; }
+.diff-add { background: #ecfdf3; display: block; } .diff-del { background: #fef3f2; display: block; }
+/* the words that changed inside a removed or added line */
+mark.word-del { background: #fecdca; color: #912018; text-decoration: line-through; text-decoration-thickness: 1px; border-radius: 2px; padding: 0 1px; }
+mark.word-add { background: #abefc6; color: #05603a; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; border-radius: 2px; padding: 0 1px; }
 .diff-hunk { color: var(--muted); } .diff-file { color: var(--muted); font-weight: 600; }
 
 /* ---- forms and tables ------------------------------------------------------------- */
