@@ -97,6 +97,16 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 
 LiteLLM is capped below 1.96: later releases require `pydantic-settings>=2.14.1`, which Tiled 0.2 does not allow, and both live in one environment here.
 
+## What the model knows about your paper
+
+Every remark is sent with three layers of context before the source window. **Log → Context** shows them exactly as sent.
+
+1. **House style:** `glossy-style.md` in the project. New projects start with a short default; write your own rules there (voice, sentence length, spelling, constructions to avoid). It is a normal file of the paper: edit it in the editor, and it is versioned with the paper.
+2. **Map of the paper:** built from the sources in the order LaTeX reads them (following `\input`/`\include`). It covers the title, abstract, numbered section outline with file and line, figures and tables with their printed numbers (from the last compile) and captions, numbered equations, the macros you define, and the bibliography (key, first author, year, title). It is rebuilt only when a source file changes, and capped at about 16k characters, with the bibliography cut first.
+3. **Recent decisions:** the last eight edits you accepted or rejected on this paper, so the model follows your lead.
+
+**Prompt caching.** Layers 1 and 2 are the stable start of every request and are marked for prompt caching (Anthropic-style `cache_control`, passed through LiteLLM), so repeated remarks reuse them at a fraction of the cost. Each proposal records its token use; the Review page shows, for example, "4.1k tokens in (3.2k from cache)". If you never see "from cache" when using CBorg, caching isn't being passed through for that model. Set `prompt_caching: false` in the router file if a provider rejects the markers.
+
 ## How a remark becomes an edit
 
 Each clause of what was said becomes a W3C Web Annotation with its targets, and each target is located in the sources:

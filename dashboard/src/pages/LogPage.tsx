@@ -1,7 +1,7 @@
 import { Paper } from "@blueskyproject/finch";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, type Commit } from "../api";
+import { api, type Commit, type PaperContextView } from "../api";
 import { useEditor } from "../state";
 
 export function CompileLog() {
@@ -65,6 +65,42 @@ export function History() {
           ))}
         </tbody>
       </table>
+    </Paper>
+  );
+}
+
+export function ContextView() {
+  const ed = useEditor();
+  const nav = useNavigate();
+  const [c, setC] = useState<PaperContextView | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (ed.project) api.context(ed.project.name).then(setC, (e: Error) => setErr(e.message));
+  }, [ed.project, ed.proposals, ed.pdfVersion]);
+  if (!ed.project) return <div className="empty">No project open.</div>;
+  if (err) return <div className="error">{err}</div>;
+  if (!c) return <div className="empty">Loading…</div>;
+  return (
+    <Paper size="full" title="What the model is told">
+      <p className="muted small">
+        Sent with every remark, before the source window: about {Math.round(c.characters / 4).toLocaleString()} tokens.
+        {c.prompt_caching
+          ? " The style and the map are marked for prompt caching, so repeated requests reuse them."
+          : " Prompt caching is off (the mock model, or prompt_caching: false in the router file)."}
+      </p>
+      <h3>
+        House style{" "}
+        {c.style_file ? (
+          <button className="link" onClick={async () => { await ed.jumpTo(c.style_file!, 1); nav("/write"); }}>edit {c.style_file}</button>
+        ) : (
+          <span className="muted small">(default; create glossy-style.md in the project to change it)</span>
+        )}
+      </h3>
+      <pre className="log">{c.style}</pre>
+      <h3>Map of the paper</h3>
+      <pre className="log">{c.paper}</pre>
+      <h3>Recent decisions</h3>
+      <pre className="log">{c.decisions || "None yet: accepted and rejected edits appear here."}</pre>
     </Paper>
   );
 }

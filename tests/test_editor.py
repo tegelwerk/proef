@@ -256,7 +256,9 @@ def test_overlapping_clauses_give_one_edit_that_accepts(app_and_llm) -> None:
     assert len(made) == 1 and made[0]["status"] == "pending" and len(made[0]["edits"]) == 1, made
     assert c.post(f"/projects/ov/proposals/{made[0]['id']}/accept").status_code == 200
     root = Path(c.get("/config").json()["projects"]) / "ov"
-    assert "A cap of sclerenchyma fibres sits outside the phloem. Between" in (root / "sections/anatomy.tex").read_text()
+    assert (
+        "A cap of sclerenchyma fibres sits outside the phloem. Between" in (root / "sections/anatomy.tex").read_text()
+    )
 
 
 def test_overlapping_edits_from_the_model_are_refused(app_and_llm) -> None:

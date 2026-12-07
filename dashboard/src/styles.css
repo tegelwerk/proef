@@ -108,7 +108,7 @@ mark.word-add { background: #abefc6; color: #05603a; text-decoration: underline;
 .setup label.check { flex-direction: row; align-items: center; gap: 6px; }
 .kv td { padding: 2px 12px 2px 0; font-size: 13px; }
 .logline { font-size: 13px; padding: 2px 0; }
-.log { background: #f8fafc; padding: 8px; font-size: 12px; max-height: 360px; overflow: auto; }
+.log { background: #f8fafc; padding: 8px; font-size: 12px; max-height: 360px; overflow: auto; white-space: pre-wrap; }
 
 .clauses { margin: 2px 0 4px 18px; padding: 0; }
 .warn { color: #b54708; margin: 2px 0; }

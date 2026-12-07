@@ -5,6 +5,9 @@
 # List the models your key can use:
 #   curl -s https://api.cborg.lbl.gov/v1/models -H "Authorization: Bearer $CBORG_API_KEY" | python3 -m json.tool
 default: frontier
+# Cache the stable part of each request (rules, house style, paper map): Anthropic models
+# bill cached input at a fraction of the price. Set false if a provider rejects the markers.
+prompt_caching: true
 model_list:
   - model_name: frontier
     litellm_params:

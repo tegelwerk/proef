@@ -35,6 +35,15 @@ export type Proposal = {
   clauses?: string[]; // the parts of the remark, when it had several
   warnings?: string[]; // places of the remark that could not be found in the sources
   parts?: { file: string; line_start: number; line_end: number; diff: string; error?: string | null }[];
+  usage?: { prompt_tokens: number; completion_tokens: number; cached_tokens: number; cache_write_tokens: number } | null;
+};
+export type PaperContextView = {
+  style_file: string | null;
+  style: string;
+  paper: string;
+  decisions: string;
+  prompt_caching: boolean;
+  characters: number;
 };
 export type Config = {
   projects: string;
@@ -89,6 +98,7 @@ export const api = {
   annotate: (name: string, annotations: unknown[], model?: string) =>
     call<{ proposals: Proposal[] }>("POST", `${P(name)}/annotations`, { annotations, model: model || null }),
   proposals: (name: string) => call<Proposal[]>("GET", `${P(name)}/proposals`),
+  context: (name: string) => call<PaperContextView>("GET", `${P(name)}/context`),
   accept: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/accept`),
   reject: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/reject`),
   history: (name: string) => call<Commit[]>("GET", `${P(name)}/history`),

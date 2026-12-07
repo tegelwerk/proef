@@ -209,6 +209,10 @@ class ProjectStore:
         main = "main.tex" if (d / "main.tex").exists() else next((p.name for p in d.glob("*.tex")), "main.tex")
         (d / META).mkdir()
         (d / META / "project.json").write_text(json.dumps({"main": main, "created": time.time()}, indent=1))
+        if not (d / "glossy-style.md").exists():
+            from .context import DEFAULT_STYLE
+
+            (d / "glossy-style.md").write_text(DEFAULT_STYLE)
         (d / ".gitignore").write_text(".build/\n.glossy-tex/*\n!.glossy-tex/project.json\n")
         if shutil.which("git"):
             _git(d, "init", "-q")

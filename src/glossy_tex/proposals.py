@@ -90,7 +90,12 @@ def _group_key(ann: dict[str, Any], k: int) -> str:
 
 
 def propose_all(
-    p: Project, annotations: list[dict[str, Any]], complete: Complete, model: str, context: int = 6
+    p: Project,
+    annotations: list[dict[str, Any]],
+    complete: Complete,
+    model: str,
+    context: int = 6,
+    paper: lx.PaperContext | None = None,
 ) -> list[dict[str, Any]]:
     """One proposal per spoken remark, however many clauses and places it has.
 
@@ -155,7 +160,13 @@ def propose_all(
         for f, items in by_file.items():
             src = read(f)
             items.sort(key=lambda it: it.span.start)
-            prop = lx.propose_multi(src, items, complete, context=context, utterance=utter)
+            calls_before = len(getattr(complete, "calls", []))
+            prop = lx.propose_multi(src, items, complete, context=context, utterance=utter, paper=paper)
+            usage = (
+                (getattr(complete, "calls", []) or [None])[-1]
+                if len(getattr(complete, "calls", [])) > calls_before
+                else None
+            )
             parts.append(
                 {
                     "file": p.rel(f),
@@ -168,6 +179,7 @@ def propose_all(
                     "diff": prop.diff,
                     "base_version": version_of(src),
                     "error": prop.error,
+                    "usage": usage,
                 }
             )
         errors = [f"{pt['file']}: {pt['error']}" for pt in parts if pt["error"]]
@@ -185,6 +197,7 @@ def propose_all(
                 "note": " ".join(pt["note"] for pt in parts if pt["note"]),
                 "diff": "".join(pt["diff"] for pt in parts),
                 "warnings": problems,
+                "usage": _sum_usage([pt["usage"] for pt in parts if pt.get("usage")]),
                 "error": "; ".join(errors) or None,
                 "status": "error" if errors else ("pending" if any(pt["edits"] for pt in parts) else "note"),
             }
@@ -193,6 +206,13 @@ def propose_all(
         made.append(rec)
     p.save_proposals(props)
     return made
+
+
+def _sum_usage(us: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not us:
+        return None
+    keys = ("prompt_tokens", "completion_tokens", "cached_tokens", "cache_write_tokens")
+    return {k: sum(int(u.get(k) or 0) for u in us) for k in keys}
 
 
 def accept(p: Project, pid: str) -> dict[str, Any]:
@@ -236,6 +256,7 @@ def reject(p: Project, pid: str) -> dict[str, Any]:
     if not rec:
         raise KeyError(pid)
     rec["status"] = "rejected"
+    rec["decided"] = time.time()
     props[pid] = rec
     p.save_proposals(props)
     return rec

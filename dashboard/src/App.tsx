@@ -4,7 +4,7 @@ import SetupPage from "./pages/SetupPage";
 import ProjectsPage from "./pages/ProjectsPage";
 import WritePage from "./pages/WritePage";
 import ReviewPage from "./pages/ReviewPage";
-import { CompileLog, History } from "./pages/LogPage";
+import { CompileLog, ContextView, History } from "./pages/LogPage";
 
 const routes: RouteItem[] = [
   { path: "/", label: "Setup", element: <SetupPage /> },
@@ -17,6 +17,7 @@ const routes: RouteItem[] = [
     tabs: [
       { path: "compile", label: "Compile", element: <CompileLog /> },
       { path: "versions", label: "Versions", element: <History /> },
+      { path: "context", label: "Context", element: <ContextView /> },
     ],
   },
 ];

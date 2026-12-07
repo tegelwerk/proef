@@ -16,6 +16,7 @@ what each maps to; keys come from the environment, never from the file:
     router_settings:
       num_retries: 2
       timeout: 120
+    prompt_caching: true    # cache the stable prefix (rules, style, paper map); false to turn off
 
 Two aliases with the same model_name are load-balanced and fail over, as
 LiteLLM's Router does. A LiteLLM proxy works the same way: point an alias at
@@ -34,7 +35,47 @@ from typing import Any
 
 import yaml
 
-Complete = Callable[[list[dict[str, str]]], str]
+Complete = Callable[[list[dict[str, Any]]], str]
+
+
+class Completer:
+    """A callable that sends messages and returns the reply text; ``calls``
+    keeps the token usage of each call (prompt, completion, cached)."""
+
+    def __init__(self, fn: Callable[[list[dict[str, Any]]], tuple[str, dict[str, Any]]]):
+        self._fn = fn
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(self, messages: list[dict[str, Any]]) -> str:
+        text, usage = self._fn(messages)
+        self.calls.append(usage)
+        return text
+
+
+def _usage(r: Any) -> dict[str, Any]:
+    u = getattr(r, "usage", None)
+    if u is None:
+        return {}
+    details = getattr(u, "prompt_tokens_details", None)
+    cached = getattr(details, "cached_tokens", None) if details is not None else None
+    if cached is None:
+        cached = getattr(u, "cache_read_input_tokens", None)
+    return {
+        "prompt_tokens": getattr(u, "prompt_tokens", None),
+        "completion_tokens": getattr(u, "completion_tokens", None),
+        "cached_tokens": cached or 0,
+        "cache_write_tokens": getattr(u, "cache_creation_input_tokens", None) or 0,
+    }
+
+
+def strip_cache_control(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            c = [{k: v for k, v in b.items() if k != "cache_control"} for b in c]
+        out.append({**m, "content": c})
+    return out
 
 
 class LLMError(RuntimeError):
@@ -44,16 +85,17 @@ class LLMError(RuntimeError):
 class MockLLM:
     aliases = ["mock"]
     default = "mock"
+    caching = False
 
     def describe(self) -> dict[str, Any]:
         return {"mock": True, "default": "mock", "aliases": [{"alias": "mock", "model": "none (no edits proposed)"}]}
 
-    def completer(self, alias: str | None = None) -> Complete:
-        def complete(messages: list[dict[str, str]]) -> str:
-            said = messages[-1]["content"].split("\n", 1)[0]
-            return json.dumps({"edits": [], "note": f"mock model: no edit proposed for {said}"})
+    def completer(self, alias: str | None = None) -> Completer:
+        def complete(messages: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+            said = str(messages[-1]["content"]).split("\n", 1)[0]
+            return json.dumps({"edits": [], "note": f"mock model: no edit proposed for {said}"}), {}
 
-        return complete
+        return Completer(complete)
 
 
 class RouterLLM:
@@ -64,6 +106,9 @@ class RouterLLM:
             raise LLMError("router config has no model_list")
         self.aliases = list(dict.fromkeys(m["model_name"] for m in models))
         self.default = config.get("default") or self.aliases[0]
+        # Anthropic-style prompt caching of the stable prefix (rules, style, paper map);
+        # other providers ignore the markers or cache automatically
+        self.caching = bool(config.get("prompt_caching", True))
         if self.default not in self.aliases:
             raise LLMError(f"default {self.default!r} is not one of the aliases {self.aliases}")
         self._router: Any = None
@@ -86,18 +131,19 @@ class RouterLLM:
             {"alias": m["model_name"], "model": m.get("litellm_params", {}).get("model", "?")}
             for m in self.config["model_list"]
         ]
-        return {"mock": False, "default": self.default, "aliases": rows}
+        return {"mock": False, "default": self.default, "aliases": rows, "prompt_caching": self.caching}
 
-    def completer(self, alias: str | None = None) -> Complete:
+    def completer(self, alias: str | None = None) -> Completer:
         name = alias or self.default
         if name not in self.aliases:
             raise LLMError(f"unknown model alias {name!r}; have {self.aliases}")
 
-        def complete(messages: list[dict[str, str]]) -> str:
-            r = self.router().completion(model=name, messages=messages, temperature=0)
-            return str(r.choices[0].message.content)
+        def complete(messages: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+            msgs = messages if self.caching else strip_cache_control(messages)
+            r = self.router().completion(model=name, messages=msgs, temperature=0)
+            return str(r.choices[0].message.content), {"alias": name, **_usage(r)}
 
-        return complete
+        return Completer(complete)
 
 
 def load(spec: str | None) -> MockLLM | RouterLLM:

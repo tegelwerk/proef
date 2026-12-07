@@ -544,6 +544,51 @@ def _window(src: str, span: SourceSpan, context: int) -> tuple[int, int, str]:
     return s, e, numbered
 
 
+@dataclass
+class PaperContext:
+    """What the model knows beyond the source window, most stable first.
+
+    style: the paper's house style (rules the author wrote);
+    paper: a map of the whole paper (outline, labels, figures, macros, bibliography);
+    decisions: recent edits the author accepted or rejected.
+    The prompt is laid out so that rules, style and map form a cacheable
+    prefix (cache_control on the map block); decisions come after it.
+    """
+
+    style: str = ""
+    paper: str = ""
+    decisions: str = ""
+    cache: bool = True
+
+
+def system_message(ctx: PaperContext | None) -> dict[str, Any]:
+    if ctx is None:
+        return {"role": "system", "content": SYSTEM}
+    stable = SYSTEM
+    if ctx.style.strip():
+        stable += "\n\n# House style for this paper (follow it in every edit)\n" + ctx.style.strip()
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": stable}]
+    if ctx.paper.strip():
+        blocks.append(
+            {
+                "type": "text",
+                "text": "# Map of the whole paper (for reference; edit only the window)\n"
+                + ctx.paper.strip(),
+            }
+        )
+    if ctx.cache:
+        blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    if ctx.decisions.strip():
+        blocks.append(
+            {
+                "type": "text",
+                "text": "# Recent decisions by the author on this paper (follow their lead)\n"
+                + ctx.decisions.strip(),
+            }
+        )
+    return {"role": "system", "content": blocks}
+
+
 def llm_messages(
     src: str,
     span: SourceSpan,
@@ -551,7 +596,8 @@ def llm_messages(
     context: int = 6,
     kind: str = "text",
     utterance: str = "",
-) -> list[dict[str, str]]:
+    paper: PaperContext | None = None,
+) -> list[dict[str, Any]]:
     _, _, numbered = _window(src, span, context)
     what = {
         "figure": "They pointed at a figure; its LaTeX environment",
@@ -565,7 +611,7 @@ def llm_messages(
         f"lines {span.line_start}-{span.line_end}):\n"
         f"{span.text}\n\nSource window from {Path(span.file).name}:\n{numbered}"
     )
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return [system_message(paper), {"role": "user", "content": user}]
 
 
 @dataclass
@@ -586,8 +632,12 @@ def combined_span(src: str, spans: list[SourceSpan]) -> SourceSpan:
 
 
 def llm_messages_multi(
-    src: str, items: list[Item], context: int = 6, utterance: str = ""
-) -> list[dict[str, str]]:
+    src: str,
+    items: list[Item],
+    context: int = 6,
+    utterance: str = "",
+    paper: PaperContext | None = None,
+) -> list[dict[str, Any]]:
     """One request for all the places a remark marked in one file."""
     whole = combined_span(src, [it.span for it in items])
     _, _, numbered = _window(src, whole, context)
@@ -600,7 +650,7 @@ def llm_messages_multi(
             f"{it.span.text[:300]!r}  <- {it.instruction!r}"
         )
     user = "\n".join(lines) + f"\n\nSource window from {Path(whole.file).name}:\n{numbered}"
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return [system_message(paper), {"role": "user", "content": user}]
 
 
 def litellm_complete(model: str) -> Callable[[list[dict[str, str]]], str]:
@@ -751,15 +801,16 @@ def propose(
     src: str,
     span: SourceSpan,
     instruction: str,
-    complete: Callable[[list[dict[str, str]]], str],
+    complete: Callable[[list[dict[str, Any]]], str],
     context: int = 6,
     kind: str = "text",
     utterance: str = "",
+    paper: PaperContext | None = None,
 ) -> Proposal:
     s, e, _ = _window(src, span, context)
     try:
         readings = parse_reply(
-            complete(llm_messages(src, span, instruction, context, kind, utterance))
+            complete(llm_messages(src, span, instruction, context, kind, utterance, paper))
         )
     except Exception as exc:  # noqa: BLE001 - report, don't crash a batch
         return Proposal(span.file, span, instruction, [], "", "", src, f"LLM reply unusable: {exc}")
@@ -791,20 +842,21 @@ def propose(
 def propose_multi(
     src: str,
     items: list[Item],
-    complete: Callable[[list[dict[str, str]]], str],
+    complete: Callable[[list[dict[str, Any]]], str],
     context: int = 6,
     utterance: str = "",
+    paper: PaperContext | None = None,
 ) -> Proposal:
     """Like propose, for a remark that marked several places in one file: one
     request, one set of non-overlapping edits, one diff."""
     if len(items) == 1:
         it = items[0]
-        return propose(src, it.span, it.instruction, complete, context, it.kind, utterance)
+        return propose(src, it.span, it.instruction, complete, context, it.kind, utterance, paper)
     whole = combined_span(src, [it.span for it in items])
     s, e, _ = _window(src, whole, context)
     instruction = utterance or " / ".join(it.instruction for it in items)
     try:
-        readings = parse_reply(complete(llm_messages_multi(src, items, context, utterance)))
+        readings = parse_reply(complete(llm_messages_multi(src, items, context, utterance, paper)))
     except Exception as exc:  # noqa: BLE001 - report, don't crash a batch
         return Proposal(
             whole.file, whole, instruction, [], "", "", src, f"LLM reply unusable: {exc}"

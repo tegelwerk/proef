@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import compile as tex
+from . import context as ctx
 from . import proposals as props
 from .llm import LLMError, MockLLM, RouterLLM
 from .llm import load as load_llm
@@ -160,8 +161,25 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             complete = model.completer(body.model)
         except LLMError as e:
             raise HTTPException(400, str(e)) from e
-        made = props.propose_all(p, body.annotations, complete, body.model or model.default, settings.context_lines)
+        paper = ctx.paper_context(p, cache=getattr(model, "caching", False))
+        made = props.propose_all(
+            p, body.annotations, complete, body.model or model.default, settings.context_lines, paper
+        )
         return {"proposals": made}
+
+    @app.get("/projects/{name}/context", dependencies=[Depends(auth)])
+    def context(name: str) -> dict[str, Any]:
+        """What the model is told about this paper besides the edit window."""
+        p = project(name)
+        c = ctx.paper_context(p, cache=getattr(model, "caching", False))
+        return {
+            "style_file": ctx.STYLE_FILE if (p.root / ctx.STYLE_FILE).exists() else None,
+            "style": c.style,
+            "paper": c.paper,
+            "decisions": c.decisions,
+            "prompt_caching": c.cache,
+            "characters": len(c.style) + len(c.paper) + len(c.decisions),
+        }
 
     @app.get("/projects/{name}/proposals", dependencies=[Depends(auth)])
     def list_proposals(name: str) -> list[dict[str, Any]]:

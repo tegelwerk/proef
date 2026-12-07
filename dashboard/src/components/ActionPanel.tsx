@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Proposal } from "../api";
 import { useEditor } from "../state";
+import { usageText } from "../usage";
 import Diff from "./Diff";
 
 const OPEN = new Set(["pending", "note"]);
@@ -55,7 +56,7 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
             {current.file}:{current.line_start}
           </button>
         )}
-        <span className="muted small">{current.kind} · {current.model}</span>
+        <span className="muted small" title={usageText(current)}>{current.kind} · {current.model}</span>
         <span className="queue-pos muted small">
           {queue.length > 1 ? `${(skip % queue.length) + 1} of ${queue.length} open` : "1 open"}
         </span>

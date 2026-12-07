@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import Diff from "../components/Diff";
 import { useEditor } from "../state";
+import { usageText } from "../usage";
 
 const SHOW = ["pending", "note", "error", "failed", "accepted", "rejected"] as const;
 
@@ -40,7 +41,7 @@ export default function ReviewPage() {
               <button className="link" onClick={async () => { await ed.jumpTo(p.file!, p.line_start || 1); nav("/write"); }}>
                 {p.file}:{p.line_start}{p.line_end && p.line_end !== p.line_start ? `–${p.line_end}` : ""}
               </button>
-              <span className="muted small"> {p.kind} · found by {p.method} · {p.model}</span>
+              <span className="muted small"> {p.kind} · found by {p.method} · {p.model}{usageText(p) ? ` · ${usageText(p)}` : ""}</span>
             </div>
           )}
           {(p.clauses?.length || 0) > 1 && (
