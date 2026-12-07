@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, type PdfBox } from "../api";
+import { api, type PdfBox, type Proposal } from "../api";
 import { buildAnnotations, type PressContext } from "../annotate";
+import ActionPanel from "../components/ActionPanel";
 import PdfPane, { type PdfPaneHandle } from "../components/PdfPane";
 import SourceEditor, { type SourceEditorHandle } from "../components/SourceEditor";
 import { useEditor } from "../state";
@@ -116,6 +117,13 @@ export default function WritePage() {
     else ed.say("SyncTeX found no place in the PDF for that line (compile first?)");
   };
 
+  const goToProposal = async (p: Proposal) => {
+    if (!project || !p.file) return;
+    await ed.jumpTo(p.file, p.line_start || 1);
+    const b = await api.toPdf(project.name, p.file, p.line_start || 1).catch(() => []);
+    if (b.length) setBoxes(b);
+  };
+
   if (!project) {
     return (
       <div className="empty">
@@ -184,19 +192,22 @@ export default function WritePage() {
           <div className="pdf-status muted small">{pdfStatus}</div>
         </section>
       </div>
-      <div className="remarks">
-        {ed.remarks.slice(0, 4).map((r) => (
-          <div key={r.id} className="remark">
-            <span className="said">“{r.text}”</span> <span className="muted">{r.status}</span>
-            {r.proposals.length > 0 && <button onClick={() => nav("/review")}>Review</button>}
-          </div>
-        ))}
-        {!ed.remarks.length && (
-          <div className="muted small">
-            Select text (in the PDF or the source) or point at it, hold {keyName} and say what should change. Shift-drag draws a box on a figure.
-            Double-click the PDF to jump to the source; ⌘/Ctrl-J shows the cursor line in the PDF; ⌘/Ctrl-Enter compiles.
-          </div>
-        )}
+      <div className="bottom">
+        <ActionPanel onGoTo={goToProposal} />
+        <div className="remarks">
+          <div className="muted small heard">Heard</div>
+          {ed.remarks.slice(0, 6).map((r) => (
+            <div key={r.id} className="remark">
+              <span className="said">“{r.text}”</span> <span className="muted">{r.status}</span>
+            </div>
+          ))}
+          {!ed.remarks.length && (
+            <div className="muted small">
+              Select text (in the PDF or the source) or point at it, hold {keyName} and say what should change. Shift-drag draws a box on a figure.
+              Double-click the PDF to jump to the source; ⌘/Ctrl-J shows the cursor line in the PDF; ⌘/Ctrl-Enter compiles.
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

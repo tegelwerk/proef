@@ -37,9 +37,16 @@ function renderPieces(pieces: Piece[], cls: string): ReactNode {
   );
 }
 
-export default function Diff({ text }: { text: string }) {
+// compact: no file or hunk headers, and only `context` unchanged lines around
+// each change (for small panels, where the change itself must be in view).
+export default function Diff({ text, compact = false, context = 1 }: { text: string; compact?: boolean; context?: number }) {
   if (!text) return null;
-  const lines = text.replace(/\n$/, "").split("\n").map(classify);
+  let lines = text.replace(/\n$/, "").split("\n").map(classify);
+  if (compact) {
+    const near = (i: number) =>
+      lines.slice(Math.max(0, i - context), i + context + 1).some((l) => l.kind === "add" || l.kind === "del");
+    lines = lines.filter((l, i) => l.kind === "add" || l.kind === "del" || (l.kind === "ctx" && near(i)));
+  }
   const out: ReactNode[] = [];
   let k = 0;
   while (k < lines.length) {
