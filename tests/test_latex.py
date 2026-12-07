@@ -234,3 +234,55 @@ def test_llm_is_told_it_is_one_clause_of_a_longer_remark() -> None:
     assert "Act only on the part above" in msg[1]["content"]
     fig = lx.SourceSpan("anatomy.tex", 0, 10, 6, 12, "\\begin{figure}", "aux-label", 1.0)
     assert "pointed at a figure" in lx.llm_messages(ANATOMY, fig, "x", kind="figure")[1]["content"]
+
+
+# ---- replies as models actually write them -------------------------------------------
+
+SPAN_SRC = "collateral vascular bundles, each with \\emph{phloem} toward the outside and\n\\emph{xylem} toward the centre, separated by a thin cambium.\n"
+
+
+def _span() -> lx.SourceSpan:
+    return lx.locate_in(SPAN_SRC, "phloem toward the outside", file="a.tex")
+
+
+def test_tagged_reply_needs_no_escaping() -> None:
+    reply = (
+        "<edit>\n<old>\\emph{phloem} toward the outside and\n\\emph{xylem}</old>\n"
+        "<new>\\textbf{phloem} toward the outside and\n\\textbf{xylem}</new>\n</edit>\n<note>bold, as asked</note>"
+    )
+    p = lx.propose(SPAN_SRC, _span(), "make these bold", lambda m: reply)
+    assert p.error is None and p.note == "bold, as asked"
+    assert "\\textbf{phloem}" in p.new_source and "\\textbf{xylem}" in p.new_source
+
+
+def test_json_with_unescaped_latex_is_repaired() -> None:
+    # \e is not a JSON escape (invalid JSON); \t is, and would silently become a tab
+    reply = '{"edits": [{"old": "\\emph{phloem} toward", "new": "\\textbf{phloem} toward"}], "note": "ok"}'
+    reply = reply.replace("\\\\", "\\")  # what the model sent: single backslashes
+    assert "\\emph" in reply and "\\\\emph" not in reply
+    p = lx.propose(SPAN_SRC, _span(), "bold", lambda m: reply)
+    assert (
+        p.error is None and "\\textbf{phloem} toward" in p.new_source and "\t" not in p.new_source
+    )
+
+
+def test_json_newline_before_lowercase_word_still_works() -> None:
+    # "\nand" is ambiguous: the repaired reading (LaTeX "\nand") does not match, the strict one does
+    src = "first line\nand second line\n"
+    sp = lx.locate_in(src, "first line", file="b.tex")
+    reply = '{"edits": [{"old": "first line\\nand second", "new": "first line\\nand the second"}], "note": ""}'
+    p = lx.propose(src, sp, "x", lambda m: reply)
+    assert p.error is None and p.new_source == "first line\nand the second line\n"
+
+
+def test_properly_escaped_json_is_unchanged() -> None:
+    reply = json.dumps(
+        {"edits": [{"old": "\\emph{phloem} toward", "new": "\\textbf{phloem} toward"}], "note": ""}
+    )
+    p = lx.propose(SPAN_SRC, _span(), "bold", lambda m: reply)
+    assert p.error is None and "\\textbf{phloem} toward" in p.new_source
+
+
+def test_reply_with_nothing_usable_is_an_error() -> None:
+    p = lx.propose(SPAN_SRC, _span(), "bold", lambda m: "Sure, I would make it bold.")
+    assert p.error and "neither" in p.error

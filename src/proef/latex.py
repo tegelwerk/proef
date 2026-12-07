@@ -506,10 +506,19 @@ SYSTEM = """You edit LaTeX sources on behalf of a scientist who annotated the co
 They selected or pointed at a span of text while speaking; "this", "these", "here" in what
 they said refer to that span. Make the smallest change to the LaTeX that does what they asked.
 Keep LaTeX commands, citations, labels and line breaks intact unless the request is about them.
-Answer with JSON only: {"edits": [{"old": "...", "new": "..."}], "note": "..."}.
-Each "old" must be copied exactly from the numbered source window (without line numbers) and
-occur there exactly once. If the request is not an edit (a question, a comment), return no
-edits and explain in "note"."""
+
+Answer in this format and nothing else (no JSON, no code fences, no escaping: write LaTeX as is):
+
+<edit>
+<old>exact text copied from the source window</old>
+<new>the replacement text</new>
+</edit>
+<note>one short sentence for the author</note>
+
+Use one <edit> block per change. Each <old> must be copied exactly from the numbered source
+window (without the line numbers and the "| " after them), including line breaks, and must occur
+there exactly once; include a few surrounding words if needed to make it unique. If the request
+is not an edit (a question, a comment), give no <edit> block and answer in <note>."""
 
 
 @dataclass
@@ -567,11 +576,129 @@ def litellm_complete(model: str) -> Callable[[list[dict[str, str]]], str]:
     return call
 
 
-def _parse_json(text: str) -> dict[str, Any]:
+_TAG_EDIT = re.compile(r"<edit>\s*<old>(.*?)</old>\s*<new>(.*?)</new>\s*</edit>", re.S)
+_TAG_NOTE = re.compile(r"<note>(.*?)</note>", re.S)
+
+
+def _strip_one_newline(t: str) -> str:
+    """<old>\nfoo\n</old> -> foo: drop one line break the model put right inside a tag."""
+    if t.startswith("\n"):
+        t = t[1:]
+    if t.endswith("\n"):
+        t = t[:-1]
+    return t
+
+
+def _repair_json_backslashes(text: str) -> str:
+    r"""Double the backslashes of LaTeX commands written unescaped inside JSON strings.
+
+    A backslash followed by two or more letters (\textbf, \newline, \emph) is
+    LaTeX, except a JSON escape (\n \t \r \b \f) followed by an upper-case
+    letter or a non-letter ("\nThe", "\n\\emph"). Backslashes before anything
+    JSON cannot escape (\%, \{, \,) are doubled too. Already doubled ones are
+    left alone.
+    """
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c != "\\" or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        nxt = text[i + 1]
+        if nxt in '\\"/':
+            out.append(text[i : i + 2])
+            i += 2
+            continue
+        if nxt == "u" and re.match(r"[0-9a-fA-F]{4}", text[i + 2 : i + 6]):
+            out.append(text[i : i + 6])
+            i += 6
+            continue
+        after = text[i + 2] if i + 2 < n else ""
+        if nxt in "ntrbf" and not (after.isalpha() and after.islower()):
+            out.append(text[i : i + 2])  # a real JSON escape
+            i += 2
+            continue
+        out.append("\\\\")  # LaTeX: keep the backslash literally
+        i += 1
+    return "".join(out)
+
+
+# Tails of common LaTeX commands starting with n, as left behind when "\\n" in
+# an unescaped "\\newline" is read as a line break.
+_N_TAILS = re.compile(
+    r"\n(?:ewline|ewpage|oindent|abla|eq\b|u\b|ewcommand|ewenvironment|ewtheorem|onumber|ocite|ormalsize"
+    r"|ot\b|obreak|olinebreak|earrow|atural|i\b|leq|geq|mid|parallel|exists|subseteq|vdash)"
+)
+
+
+def _looks_eaten(d: dict[str, Any]) -> bool:
+    """True if decoded strings hold characters LaTeX edits never contain (tab,
+    backspace, form feed, carriage return) or a line break followed by the tail
+    of an n-command: signs that single backslashes were read as JSON escapes."""
+    for e in d.get("edits") or []:
+        if not isinstance(e, dict):
+            continue
+        for v in (e.get("old"), e.get("new")):
+            if isinstance(v, str) and (re.search(r"[\t\b\f\r]", v) or _N_TAILS.search(v)):
+                return True
+    return False
+
+
+def parse_reply(text: str) -> list[dict[str, Any]]:
+    """Possible readings of an LLM reply, most likely first: each {"edits", "note"}.
+
+    The tagged format needs no escaping and is preferred. JSON is accepted too,
+    read strictly and with LaTeX backslashes repaired; the caller keeps the
+    first reading whose edits match the source.
+    """
+    readings: list[dict[str, Any]] = []
+    edits = [
+        {"old": _strip_one_newline(o), "new": _strip_one_newline(nw)}
+        for o, nw in _TAG_EDIT.findall(text)
+    ]
+    note_m = _TAG_NOTE.search(text)
+    if edits or note_m:
+        readings.append({"edits": edits, "note": note_m.group(1).strip() if note_m else ""})
     m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        raise ValueError("no JSON object in the reply")
-    return dict(json.loads(m.group(0)))
+    if m:
+        raw = m.group(0)
+        strict: dict[str, Any] | None = None
+        try:
+            d = json.loads(raw)
+            strict = d if isinstance(d, dict) else None
+        except json.JSONDecodeError:
+            pass
+        repaired: dict[str, Any] | None = None
+        try:
+            d = json.loads(_repair_json_backslashes(raw))
+            repaired = d if isinstance(d, dict) else None
+        except json.JSONDecodeError:
+            pass
+        # Strict first, unless what it decoded shows LaTeX eaten by JSON escapes.
+        order = (
+            [strict, repaired]
+            if strict is not None and not _looks_eaten(strict)
+            else [repaired, strict]
+        )
+        for d in order:
+            if d is not None and d not in readings:
+                readings.append(d)
+    if not readings:
+        raise ValueError("the reply had neither <edit>/<note> tags nor a JSON object")
+    return readings
+
+
+def _apply_window(window: str, edits: list[dict[str, str]]) -> tuple[str, str | None]:
+    for x in edits:
+        c = window.count(x["old"])
+        if c != 1:
+            return (
+                window,
+                f"edit text found {c} times in the window, expected once: {x['old'][:60]!r}",
+            )
+        window = window.replace(x["old"], x["new"], 1)
+    return window, None
 
 
 def propose(
@@ -585,23 +712,28 @@ def propose(
 ) -> Proposal:
     s, e, _ = _window(src, span, context)
     try:
-        reply = _parse_json(
+        readings = parse_reply(
             complete(llm_messages(src, span, instruction, context, kind, utterance))
         )
     except Exception as exc:  # noqa: BLE001 - report, don't crash a batch
         return Proposal(span.file, span, instruction, [], "", "", src, f"LLM reply unusable: {exc}")
-    edits = [
-        x for x in reply.get("edits") or [] if isinstance(x, dict) and "old" in x and "new" in x
-    ]
+    first_error: tuple[list[dict[str, str]], str, str] | None = None
     window = src[s:e]
-    for x in edits:
-        c = window.count(x["old"])
-        if c != 1:
-            err = f"edit text found {c} times in the window, expected once: {x['old'][:60]!r}"
-            return Proposal(
-                span.file, span, instruction, edits, reply.get("note", ""), "", src, err
-            )
-        window = window.replace(x["old"], x["new"], 1)
+    edits: list[dict[str, str]] = []
+    reply: dict[str, Any] = {}
+    for reply in readings:
+        edits = [
+            x for x in reply.get("edits") or [] if isinstance(x, dict) and "old" in x and "new" in x
+        ]
+        new_window, err = _apply_window(src[s:e], edits)
+        if err is None:
+            window = new_window
+            break
+        first_error = first_error or (edits, str(reply.get("note", "")), err)
+    else:
+        assert first_error is not None
+        bad_edits, note, err = first_error
+        return Proposal(span.file, span, instruction, bad_edits, note, "", src, err)
     new = src[:s] + window + src[e:]
     name = Path(span.file).name
     diff = "".join(
