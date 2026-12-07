@@ -1,0 +1,36 @@
+# LiteLLM Router for glossy-tex using Berkeley Lab's CBorg (itself a LiteLLM proxy).
+#   export CBORG_API_KEY=...         # your personal CBorg key
+#   glossy-tex serve --router editor/router.cborg.yaml
+# On LBLnet/VPN you can use api-local.cborg.lbl.gov (direct, not through Cloudflare).
+# List the models your key can use:
+#   curl -s https://api.cborg.lbl.gov/v1/models -H "Authorization: Bearer $CBORG_API_KEY" | python3 -m json.tool
+default: frontier
+model_list:
+  - model_name: frontier
+    litellm_params:
+      model: litellm_proxy/anthropic/claude-sonnet     # "litellm_proxy/" + the CBorg model name
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+  - model_name: frontier                               # same alias: fallback if the first fails
+    litellm_params:
+      model: litellm_proxy/openai/gpt-4o
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+  - model_name: best
+    litellm_params:
+      model: litellm_proxy/anthropic/claude-opus
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+  - model_name: fast
+    litellm_params:
+      model: litellm_proxy/anthropic/claude-haiku
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+  - model_name: lab                                    # Lab-hosted model
+    litellm_params:
+      model: litellm_proxy/lbl/cborg-chat:latest
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+router_settings:
+  num_retries: 2
+  timeout: 120

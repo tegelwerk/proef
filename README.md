@@ -82,6 +82,8 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 
 `router.yaml` is a LiteLLM Router configuration. Aliases (`frontier`, `fast`) are what the editor asks for; **Setup** picks one. The same alias listed twice gives fallback and load balancing. A model served by your own LiteLLM proxy (on a Spark, or a lab gateway) is an alias with `litellm_proxy/<model>` and `api_base`. Keys are read from the environment (`os.environ/NAME`), never from the file.
 
+**Berkeley Lab CBorg.** `router.cborg.yaml` routes everything through CBorg (`export CBORG_API_KEY=...`, then `--router editor/router.cborg.yaml`). CBorg is a LiteLLM proxy, so each model is `litellm_proxy/<CBorg model name>` with `api_base: https://api.cborg.lbl.gov`.
+
 LiteLLM is capped below 1.96: later releases require `pydantic-settings>=2.14.1`, which Tiled 0.2 does not allow, and both live in one environment here.
 
 ## How a remark becomes an edit
