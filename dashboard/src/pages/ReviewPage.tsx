@@ -43,6 +43,10 @@ export default function ReviewPage() {
               <span className="muted small"> {p.kind} · found by {p.method} · {p.model}</span>
             </div>
           )}
+          {(p.clauses?.length || 0) > 1 && (
+            <ol className="clauses muted small">{p.clauses!.map((c, i) => <li key={i}>{c}</li>)}</ol>
+          )}
+          {!!p.warnings?.length && <div className="warn small">Not found: {p.warnings.join("; ")}</div>}
           {p.note && <div className="note">{p.note}</div>}
           {p.error && <div className="error">{p.error}</div>}
           {p.diff && <Diff text={p.diff} />}

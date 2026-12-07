@@ -32,7 +32,7 @@ class ScriptedLLM:
         def complete(messages):
             self.seen.append(messages)
             said = messages[-1]["content"]
-            for key, ans in self.answers.items():
+            for key, ans in sorted(self.answers.items(), key=lambda kv: -len(kv[0])):  # most specific first
                 if key in said.split("\n", 1)[0]:
                     return json.dumps(ans)
             return json.dumps({"edits": [], "note": "nothing to do"})
@@ -45,6 +45,32 @@ def app_and_llm(tmp_path: Path):
     llm = ScriptedLLM(
         {
             "fibres": {"edits": [{"old": "sclerenchyma fibers sits", "new": "sclerenchyma fibres sit"}], "note": ""},
+            # one remark, two clauses (text + figure): one request, both edits
+            "fibres, and this figure": {
+                "edits": [
+                    {"old": "sclerenchyma fibers sits", "new": "sclerenchyma fibres sit"},
+                    {"old": "and pith.}", "new": "and pith. Scale bar 200~\\textmu m.}"},
+                ],
+                "note": "",
+            },
+            # two clauses about the same sentence: the model merges them into one edit
+            "fibres, and end this sentence": {
+                "edits": [
+                    {
+                        "old": "A cap of sclerenchyma fibers sits outside the phloem of most bundles.",
+                        "new": "A cap of sclerenchyma fibres sits outside the phloem.",
+                    }
+                ],
+                "note": "merged",
+            },
+            # ... or gets it wrong and sends overlapping edits
+            "overlap please": {
+                "edits": [
+                    {"old": "sclerenchyma fibers sits", "new": "sclerenchyma fibres sit"},
+                    {"old": "fibers sits outside", "new": "fibers sits beyond"},
+                ],
+                "note": "",
+            },
             "scale bar": {"edits": [{"old": "and pith.}", "new": "and pith. Scale bar 200~\\textmu m.}"}], "note": ""},
             "shorter": {
                 "edits": [
@@ -140,15 +166,19 @@ def test_compile_synctex_and_voice_edits_end_to_end(app_and_llm) -> None:
             {"type": "TextQuoteSelector", "exact": sel}]}],
     }  # fmt: skip
     made = c.post("/projects/paper/annotations", json={"annotations": [pdf_text, figure, source]}).json()["proposals"]
+    # one proposal per remark: the two clauses (text + figure) are one request and one proposal
     assert [(m["file"], m["status"], m["method"]) for m in made] == [
-        ("sections/anatomy.tex", "pending", "exact"),
-        ("sections/anatomy.tex", "pending", "aux-label"),
+        ("sections/anatomy.tex", "pending", "aux-label, exact"),
         ("main.tex", "pending", "selection"),
     ], made
-    assert "One part of a longer remark" in llm.seen[0][1]["content"]
-    assert "pointed at a figure" in llm.seen[1][1]["content"]
+    assert made[0]["clauses"] == ["this should say fibres,", "and this figure needs a scale bar"]
+    assert len(made[0]["edits"]) == 2 and len(llm.seen) == 2
+    assert (
+        "They marked 2 places" in llm.seen[0][1]["content"]
+        and "a figure (its LaTeX environment)" in llm.seen[0][1]["content"]
+    )
 
-    # accept all three: they touch different places, so each still applies
+    # accept both: one commit each
     for m in made:
         r = c.post(f"/projects/paper/proposals/{m['id']}/accept")
         assert r.status_code == 200, r.text
@@ -157,7 +187,7 @@ def test_compile_synctex_and_voice_edits_end_to_end(app_and_llm) -> None:
     assert "sclerenchyma fibres sit outside" in new and "Scale bar 200" in new
     assert "Experts name tissues by voice while pointing." in (root / "main.tex").read_text()
     assert c.post("/projects/paper/compile").json()["ok"]
-    assert len(c.get("/projects/paper/history").json()) >= 4  # create + three voice edits
+    assert len(c.get("/projects/paper/history").json()) >= 3  # create + two voice edits
 
     # accepting twice, or a stale proposal, is refused
     assert c.post(f"/projects/paper/proposals/{made[0]['id']}/accept").status_code == 409
@@ -203,3 +233,35 @@ def test_token_is_enforced_when_set(tmp_path: Path) -> None:
     assert c.get("/projects").status_code == 401
     assert c.get("/projects", headers={"Authorization": "Bearer s3cret"}).status_code == 200
     assert c.get("/health").status_code == 200
+
+
+def _two_clauses_same_sentence(utter: str) -> list[dict]:
+    def t(q):
+        return {"glossy:kind": "text", "selector": [{"type": "FragmentSelector", "value": "page=1",
+                       "refinedBy": {"type": "TextQuoteSelector", "exact": q}}]}  # fmt: skip
+
+    u = {"id": "u1", "text": utter}
+    return [
+        {"id": "a0", "body": {"value": "this should say fibres,"}, "glossy:utterance": u, "target": [t("fibers")]},
+        {"id": "a1", "body": {"value": "and end this sentence after bundles"}, "glossy:utterance": u,
+         "target": [t("of most bundles")]},
+    ]  # fmt: skip
+
+
+def test_overlapping_clauses_give_one_edit_that_accepts(app_and_llm) -> None:
+    c, llm = app_and_llm
+    c.post("/projects", json={"name": "ov", "template": "article"})
+    made = c.post("/projects/ov/annotations", json={"annotations": _two_clauses_same_sentence(
+        "this should say fibres, and end this sentence after bundles")}).json()["proposals"]  # fmt: skip
+    assert len(made) == 1 and made[0]["status"] == "pending" and len(made[0]["edits"]) == 1, made
+    assert c.post(f"/projects/ov/proposals/{made[0]['id']}/accept").status_code == 200
+    root = Path(c.get("/config").json()["projects"]) / "ov"
+    assert "A cap of sclerenchyma fibres sits outside the phloem. Between" in (root / "sections/anatomy.tex").read_text()
+
+
+def test_overlapping_edits_from_the_model_are_refused(app_and_llm) -> None:
+    c, _ = app_and_llm
+    c.post("/projects", json={"name": "ov2", "template": "article"})
+    made = c.post("/projects/ov2/annotations", json={"annotations": _two_clauses_same_sentence(
+        "this should say fibres, overlap please")}).json()["proposals"]  # fmt: skip
+    assert len(made) == 1 and made[0]["status"] == "error" and "overlap" in made[0]["error"], made

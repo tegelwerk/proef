@@ -515,10 +515,12 @@ Answer in this format and nothing else (no JSON, no code fences, no escaping: wr
 </edit>
 <note>one short sentence for the author</note>
 
-Use one <edit> block per change. Each <old> must be copied exactly from the numbered source
-window (without the line numbers and the "| " after them), including line breaks, and must occur
-there exactly once; include a few surrounding words if needed to make it unique. If the request
-is not an edit (a question, a comment), give no <edit> block and answer in <note>."""
+Use one <edit> block per change. Edits must not overlap: when several requests or marked
+places touch the same text, combine them into a single edit. Each <old> must be copied
+exactly from the numbered source window (without the line numbers and the "| " after them),
+including line breaks, and must occur there exactly once; include a few surrounding words
+if needed to make it unique. If the request is not an edit (a question, a comment), give no
+<edit> block and answer in <note>."""
 
 
 @dataclass
@@ -563,6 +565,41 @@ def llm_messages(
         f"lines {span.line_start}-{span.line_end}):\n"
         f"{span.text}\n\nSource window from {Path(span.file).name}:\n{numbered}"
     )
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+
+
+@dataclass
+class Item:
+    """One marked place of a remark: where it is, and the part of the remark about it."""
+
+    span: SourceSpan
+    instruction: str
+    kind: str = "text"
+
+
+def combined_span(src: str, spans: list[SourceSpan]) -> SourceSpan:
+    a = min(sp.start for sp in spans)
+    b = max(sp.end for sp in spans)
+    return SourceSpan(
+        spans[0].file, a, b, _line_of(src, a), _line_of(src, b), src[a:b], "combined", 1.0
+    )
+
+
+def llm_messages_multi(
+    src: str, items: list[Item], context: int = 6, utterance: str = ""
+) -> list[dict[str, str]]:
+    """One request for all the places a remark marked in one file."""
+    whole = combined_span(src, [it.span for it in items])
+    _, _, numbered = _window(src, whole, context)
+    what = {"figure": "a figure (its LaTeX environment)", "region": "a boxed region of the page"}
+    lines = [f"What they said: {utterance!r}" if utterance else "What they said:"]
+    lines.append(f"They marked {len(items)} places; make one coherent change that does all of it:")
+    for k, it in enumerate(items, 1):
+        lines.append(
+            f"  {k}. {what.get(it.kind, 'text')}, lines {it.span.line_start}-{it.span.line_end}: "
+            f"{it.span.text[:300]!r}  <- {it.instruction!r}"
+        )
+    user = "\n".join(lines) + f"\n\nSource window from {Path(whole.file).name}:\n{numbered}"
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
 
 
@@ -689,16 +726,25 @@ def parse_reply(text: str) -> list[dict[str, Any]]:
     return readings
 
 
-def _apply_window(window: str, edits: list[dict[str, str]]) -> tuple[str, str | None]:
+def apply_edits(text: str, edits: list[dict[str, str]]) -> tuple[str, str | None]:
+    """Apply literal edits together: each "old" must occur exactly once in text,
+    and no two may overlap. Returns (new text, None), or (text, why not)."""
+    places = []
     for x in edits:
-        c = window.count(x["old"])
+        c = text.count(x["old"])
         if c != 1:
-            return (
-                window,
-                f"edit text found {c} times in the window, expected once: {x['old'][:60]!r}",
-            )
-        window = window.replace(x["old"], x["new"], 1)
-    return window, None
+            return text, f"edit text found {c} times, expected once: {x['old'][:60]!r}"
+        places.append((text.index(x["old"]), x))
+    places.sort(key=lambda p: p[0])
+    for (p0, x0), (p1, _) in zip(places, places[1:], strict=False):
+        if p0 + len(x0["old"]) > p1:
+            return text, f"two edits overlap at {x0['old'][:40]!r}; they should be one edit"
+    for pos, x in reversed(places):
+        text = text[:pos] + x["new"] + text[pos + len(x["old"]) :]
+    return text, None
+
+
+_apply_window = apply_edits
 
 
 def propose(
@@ -740,6 +786,50 @@ def propose(
         difflib.unified_diff(src.splitlines(True), new.splitlines(True), f"a/{name}", f"b/{name}")
     )
     return Proposal(span.file, span, instruction, edits, str(reply.get("note", "")), diff, new)
+
+
+def propose_multi(
+    src: str,
+    items: list[Item],
+    complete: Callable[[list[dict[str, str]]], str],
+    context: int = 6,
+    utterance: str = "",
+) -> Proposal:
+    """Like propose, for a remark that marked several places in one file: one
+    request, one set of non-overlapping edits, one diff."""
+    if len(items) == 1:
+        it = items[0]
+        return propose(src, it.span, it.instruction, complete, context, it.kind, utterance)
+    whole = combined_span(src, [it.span for it in items])
+    s, e, _ = _window(src, whole, context)
+    instruction = utterance or " / ".join(it.instruction for it in items)
+    try:
+        readings = parse_reply(complete(llm_messages_multi(src, items, context, utterance)))
+    except Exception as exc:  # noqa: BLE001 - report, don't crash a batch
+        return Proposal(
+            whole.file, whole, instruction, [], "", "", src, f"LLM reply unusable: {exc}"
+        )
+    first_error: tuple[list[dict[str, str]], str, str] | None = None
+    for reply in readings:
+        edits = [
+            x for x in reply.get("edits") or [] if isinstance(x, dict) and "old" in x and "new" in x
+        ]
+        window, err = apply_edits(src[s:e], edits)
+        if err is None:
+            new = src[:s] + window + src[e:]
+            name = Path(whole.file).name
+            diff = "".join(
+                difflib.unified_diff(
+                    src.splitlines(True), new.splitlines(True), f"a/{name}", f"b/{name}"
+                )
+            )
+            return Proposal(
+                whole.file, whole, instruction, edits, str(reply.get("note", "")), diff, new
+            )
+        first_error = first_error or (edits, str(reply.get("note", "")), err)
+    assert first_error is not None
+    bad, note, err = first_error
+    return Proposal(whole.file, whole, instruction, bad, note, "", src, err)
 
 
 def as_dict(p: Proposal) -> dict[str, Any]:

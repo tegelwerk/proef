@@ -61,6 +61,10 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
         </span>
       </header>
       <div className="action-body">
+        {(current.clauses?.length || 0) > 1 && (
+          <ol className="clauses muted small">{current.clauses!.map((c, i) => <li key={i}>{c}</li>)}</ol>
+        )}
+        {!!current.warnings?.length && <div className="warn small">Not found: {current.warnings.join("; ")}</div>}
         {current.note && <div className="note">{current.note}</div>}
         {current.diff && <Diff text={current.diff} compact />}
       </div>

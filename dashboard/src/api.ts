@@ -32,6 +32,9 @@ export type Proposal = {
   diff?: string;
   error?: string | null;
   commit?: string | null;
+  clauses?: string[]; // the parts of the remark, when it had several
+  warnings?: string[]; // places of the remark that could not be found in the sources
+  parts?: { file: string; line_start: number; line_end: number; diff: string; error?: string | null }[];
 };
 export type Config = {
   projects: string;

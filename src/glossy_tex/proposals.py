@@ -83,92 +83,146 @@ def _requests(p: Project, ann: dict[str, Any]) -> list[tuple[lx.Request | None, 
     return out
 
 
+def _group_key(ann: dict[str, Any], k: int) -> str:
+    """Annotations of one spoken remark share its utterance (one per clause)."""
+    u = ann.get("glossy:utterance") or {}
+    return str(u.get("id") or u.get("text") or ann.get("id") or f"#{k}")
+
+
 def propose_all(
     p: Project, annotations: list[dict[str, Any]], complete: Complete, model: str, context: int = 6
 ) -> list[dict[str, Any]]:
-    """Proposals for a batch of annotations; each is stored and returned."""
+    """One proposal per spoken remark, however many clauses and places it has.
+
+    All the places a remark marked in one file go to the model in one request,
+    so overlapping requests come back as one edit. A remark that touches several
+    files gets one request per file, kept together as the parts of one proposal,
+    accepted or rejected as a whole.
+    """
     p.add_annotations(annotations)
     props = p.proposals()
     made = []
 
-    # Each proposal is made against the file as it is on disk; proposals are
-    # independent, and accepting one re-checks that its edits still apply.
     def read(f: str) -> str:
         return Path(f).read_text(errors="replace")
 
-    for ann in annotations:
-        for req, span, err in _requests(p, ann):
-            rec: dict[str, Any] = {
-                "id": uuid.uuid4().hex[:12],
-                "created": time.time(),
-                "annotation": ann.get("id"),
-                "instruction": req.instruction if req else (ann.get("body") or {}).get("value", ""),
-                "utterance": req.utterance if req else "",
-                "kind": req.kind if req else None,
-                "model": model,
-                "status": "failed",
-            }
-            if err or req is None:
-                rec["error"] = err or "no request"
-                props[rec["id"]] = rec
-                made.append(rec)
-                continue
-            if span is None:
-                span = lx.locate_request(p.root, req, p.pdf if p.pdf.exists() else None, read=read)
-            if span is None:
-                what = req.quote[:60] if req.quote else f"{req.kind} {req.figure or ''} on page {req.page}"
-                rec["error"] = f"could not find this in the sources: {what!r}"
-                props[rec["id"]] = rec
-                made.append(rec)
-                continue
-            src = read(span.file)
-            prop = lx.propose(
-                src, span, req.instruction, complete, context=context, kind=req.kind, utterance=req.utterance
-            )
-            rec.update(
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for k, ann in enumerate(annotations):
+        groups.setdefault(_group_key(ann, k), []).append(ann)
+
+    for anns in groups.values():
+        utter = (
+            next(((a.get("glossy:utterance") or {}).get("text") for a in anns if a.get("glossy:utterance")), "") or ""
+        )
+        clauses = [
+            (a.get("body") or {}).get("value", "") if isinstance(a.get("body"), dict) else str(a.get("body", ""))
+            for a in anns
+        ]
+        rec: dict[str, Any] = {
+            "id": uuid.uuid4().hex[:12],
+            "created": time.time(),
+            "annotations": [a.get("id") for a in anns],
+            "instruction": utter or " ".join(c for c in clauses if c),
+            "utterance": utter,
+            "clauses": clauses,
+            "model": model,
+            "status": "failed",
+        }
+        problems: list[str] = []
+        by_file: dict[str, list[lx.Item]] = {}
+        kinds: list[str] = []
+        for ann in anns:
+            for req, span, err in _requests(p, ann):
+                if err or req is None:
+                    problems.append(err or "no request")
+                    continue
+                if span is None:
+                    span = lx.locate_request(p.root, req, p.pdf if p.pdf.exists() else None, read=read)
+                if span is None:
+                    what = req.quote[:60] if req.quote else f"{req.kind} {req.figure or ''} on page {req.page}"
+                    problems.append(f"could not find this in the sources: {what!r}")
+                    continue
+                kind = "text" if req.kind == "source" else req.kind
+                kinds.append(req.kind)
+                by_file.setdefault(span.file, []).append(lx.Item(span, req.instruction, kind))
+        rec["kind"] = kinds[0] if len(set(kinds)) == 1 else ("mixed" if kinds else None)
+        if not by_file:
+            rec["error"] = "; ".join(problems) or "nothing to edit"
+            props[rec["id"]] = rec
+            made.append(rec)
+            continue
+        parts = []
+        for f, items in by_file.items():
+            src = read(f)
+            items.sort(key=lambda it: it.span.start)
+            prop = lx.propose_multi(src, items, complete, context=context, utterance=utter)
+            parts.append(
                 {
-                    "file": p.rel(span.file),
-                    "line_start": span.line_start,
-                    "line_end": span.line_end,
-                    "span": span.text,
-                    "method": span.method,
+                    "file": p.rel(f),
+                    "line_start": min(it.span.line_start for it in items),
+                    "line_end": max(it.span.line_end for it in items),
+                    "span": "\n…\n".join(it.span.text for it in items),
+                    "method": ", ".join(sorted({it.span.method for it in items})),
                     "edits": prop.edits,
                     "note": prop.note,
                     "diff": prop.diff,
                     "base_version": version_of(src),
-                    "status": "error" if prop.error else ("pending" if prop.edits else "note"),
                     "error": prop.error,
                 }
             )
-            props[rec["id"]] = rec
-            made.append(rec)
+        errors = [f"{pt['file']}: {pt['error']}" for pt in parts if pt["error"]]
+        first = parts[0]
+        rec.update(
+            {
+                "parts": parts,
+                # the first part's place, for lists and "go to"
+                "file": first["file"],
+                "line_start": first["line_start"],
+                "line_end": first["line_end"],
+                "span": first["span"],
+                "method": first["method"],
+                "edits": [e for pt in parts for e in pt["edits"]],
+                "note": " ".join(pt["note"] for pt in parts if pt["note"]),
+                "diff": "".join(pt["diff"] for pt in parts),
+                "warnings": problems,
+                "error": "; ".join(errors) or None,
+                "status": "error" if errors else ("pending" if any(pt["edits"] for pt in parts) else "note"),
+            }
+        )
+        props[rec["id"]] = rec
+        made.append(rec)
     p.save_proposals(props)
     return made
 
 
-def _apply(text: str, edits: list[dict[str, str]]) -> str:
-    for e in edits:
-        n = text.count(e["old"])
-        if n != 1:
-            raise Conflict(f"edit text now found {n} times in the file: {e['old'][:60]!r}")
-        text = text.replace(e["old"], e["new"], 1)
-    return text
-
-
 def accept(p: Project, pid: str) -> dict[str, Any]:
+    """Apply every part of a proposal, or none: each edit must still occur
+    exactly once in its file, and no two may overlap. One commit."""
     props = p.proposals()
     rec = props.get(pid)
     if not rec:
         raise KeyError(pid)
     if rec["status"] != "pending":
         raise Conflict(f"proposal is {rec['status']}, not pending")
-    current, version = p.read(rec["file"])
-    new = _apply(current, rec["edits"])  # also when the file changed elsewhere, as long as each edit is still unique
-    p.write(rec["file"], new, version)
+    parts = rec.get("parts") or [{"file": rec["file"], "edits": rec["edits"]}]
+    staged = []
+    for pt in parts:
+        if not pt["edits"]:
+            continue
+        current, version = p.read(pt["file"])
+        new, err = lx.apply_edits(current, pt["edits"])
+        if err:
+            raise Conflict(
+                f"{pt['file']}: {err}; the file has changed since the proposal. Say it again to get a fresh one."
+            )
+        staged.append((pt["file"], current, version, new))
+    for f, _, version, new in staged:
+        p.write(f, new, version)
     rec["status"] = "accepted"
     rec["accepted"] = time.time()
     rec["applied_diff"] = "".join(
-        difflib.unified_diff(current.splitlines(True), new.splitlines(True), f"a/{rec['file']}", f"b/{rec['file']}")
+        "".join(difflib.unified_diff(cur.splitlines(True), new.splitlines(True), f"a/{f}", f"b/{f}"))
+        for f, cur, _, new in staged
     )
     rec["commit"] = p.commit(f"Voice edit: {rec['instruction'][:70]}")
     props[pid] = rec
