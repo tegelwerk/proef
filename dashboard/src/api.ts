@@ -1,0 +1,94 @@
+// Calls to the editor's control API (proxied at /api by Vite).
+
+export type FileEntry = { path: string; kind: "text" | "figure" | "other"; size: number; main: boolean };
+export type Commit = { id: string; time: string; message: string };
+export type ProjectInfo = { name: string; main: string; files: FileEntry[]; pdf: boolean; history: Commit[] };
+export type ProjectRow = { name: string; main: string; pdf: boolean; modified: number };
+export type LogLine = { file?: string; line: number | null; message: string; context?: string };
+export type CompileResult = {
+  ok: boolean;
+  pdf?: boolean;
+  seconds?: number;
+  errors?: LogLine[];
+  warnings?: LogLine[];
+  log_tail?: string;
+  error?: string;
+};
+export type Proposal = {
+  id: string;
+  created: number;
+  instruction: string;
+  utterance: string;
+  kind: string | null;
+  model: string;
+  status: "pending" | "note" | "accepted" | "rejected" | "failed" | "error";
+  file?: string;
+  line_start?: number;
+  line_end?: number;
+  span?: string;
+  method?: string;
+  edits?: { old: string; new: string }[];
+  note?: string;
+  diff?: string;
+  error?: string | null;
+  commit?: string | null;
+};
+export type Config = {
+  projects: string;
+  templates: string[];
+  tex: Record<string, boolean>;
+  llm: { mock: boolean; default: string; aliases: { alias: string; model: string }[] };
+  glossy: { url: string; token: string };
+};
+export type SourceHit = { path: string; line: number; column: number };
+export type PdfBox = { page: number; x: number; y: number; w: number; h: number };
+
+let token = "";
+export function setApiToken(t: string) {
+  token = t;
+}
+
+async function call<T>(method: string, path: string, body?: unknown, params?: Record<string, string>): Promise<T> {
+  const q = params ? "?" + new URLSearchParams(params).toString() : "";
+  const r = await fetch(`/api${path}${q}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error((data as { detail?: string }).detail || r.statusText) as Error & { status: number };
+    err.status = r.status;
+    throw err;
+  }
+  return data as T;
+}
+
+const P = (name: string) => `/projects/${encodeURIComponent(name)}`;
+
+export const api = {
+  config: () => call<Config>("GET", "/config"),
+  projects: () => call<ProjectRow[]>("GET", "/projects"),
+  create: (name: string, template: string, source?: string) =>
+    call<{ name: string }>("POST", "/projects", { name, template, source: source || null }),
+  project: (name: string) => call<ProjectInfo>("GET", P(name)),
+  read: (name: string, path: string) => call<{ text: string; version: string }>("GET", `${P(name)}/file`, undefined, { path }),
+  write: (name: string, path: string, text: string, base: string | null) =>
+    call<{ version: string }>("PUT", `${P(name)}/file`, { path, text, base }),
+  compile: (name: string) => call<CompileResult>("POST", `${P(name)}/compile`),
+  pdfUrl: (name: string, v: number) => `/api${P(name)}/pdf?v=${v}`,
+  toSource: (name: string, page: number, x: number, y: number) =>
+    call<SourceHit[]>("POST", `${P(name)}/synctex/edit`, { page, x, y }),
+  toPdf: (name: string, path: string, line: number) => call<PdfBox[]>("POST", `${P(name)}/synctex/view`, { path, line }),
+  annotate: (name: string, annotations: unknown[], model?: string) =>
+    call<{ proposals: Proposal[] }>("POST", `${P(name)}/annotations`, { annotations, model: model || null }),
+  proposals: (name: string) => call<Proposal[]>("GET", `${P(name)}/proposals`),
+  accept: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/accept`),
+  reject: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/reject`),
+  history: (name: string) => call<Commit[]>("GET", `${P(name)}/history`),
+  commit: (name: string, message: string) =>
+    call<{ commit: string | null }>("POST", `${P(name)}/commit`, undefined, { message }),
+};

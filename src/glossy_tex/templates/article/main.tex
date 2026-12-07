@@ -1,0 +1,36 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\newcommand{\vv}{\textit{Vitis vinifera}}
+\title{Petiole anatomy for micro-CT annotation}
+\author{GLOSSY editor template}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Introduction}
+Micro-CT gives three-dimensional views of the petiole of \vv{} without sectioning. % a comment the PDF never shows
+Annotating these volumes by hand is slow, and the classes that matter
+(phloem, xylem, collenchyma and the rest) are easy to confuse~\cite{esau,evert}.
+Voice annotation lets an expert name tissues while pointing at them.
+
+\input{sections/anatomy}
+
+\section{Imaging}
+Volumes were reconstructed at a voxel size of $0.65\,\mu\text{m}$. Ring artifacts
+and drying cracks are not anatomy and are labelled as artifacts. The field of view
+covers the whole cross-section, so each scan holds every tissue class at once.
+Figure~\ref{fig:vessels} shows the spread of vessel diameters in one petiole.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.6\textwidth]{figures/vessels.pdf}
+  \caption{Vessel diameters measured in one micro-CT volume (number of vessels per bin).}
+  \label{fig:vessels}
+\end{figure}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

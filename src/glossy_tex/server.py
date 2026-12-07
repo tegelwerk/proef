@@ -1,0 +1,194 @@
+"""The editor's control API. The Finch app talks to this, and to a GLOSSY
+server for push-to-talk; nothing else.
+
+Every route takes the project name; file paths are relative to the project.
+A bearer token is required when one is configured (GLOSSY_TEX_TOKEN).
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from . import compile as tex
+from . import proposals as props
+from .llm import LLMError, MockLLM, RouterLLM
+from .llm import load as load_llm
+from .projects import Conflict, Project, ProjectError, ProjectStore
+
+
+class Settings(BaseModel):
+    projects: str = os.environ.get("GLOSSY_TEX_PROJECTS", "~/glossy-tex-projects")
+    router: str | None = os.environ.get("GLOSSY_TEX_ROUTER")  # YAML path, or "mock"
+    token: str | None = os.environ.get("GLOSSY_TEX_TOKEN")
+    glossy_url: str = os.environ.get("GLOSSY_URL", "http://127.0.0.1:8443")
+    glossy_token: str = os.environ.get("GLOSSY_TOKEN", "dev")
+    context_lines: int = 6
+
+
+class NewProject(BaseModel):
+    name: str
+    template: str = "article"
+    source: str | None = None  # a folder on this machine to copy instead of a template
+
+
+class FileWrite(BaseModel):
+    path: str
+    text: str
+    base: str | None = None
+
+
+class PdfPoint(BaseModel):
+    page: int
+    x: float
+    y: float
+
+
+class SourcePoint(BaseModel):
+    path: str
+    line: int
+    column: int = 0
+
+
+class AnnotationBatch(BaseModel):
+    annotations: list[dict[str, Any]]
+    model: str | None = None
+
+
+def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None = None) -> FastAPI:
+    settings = settings or Settings()
+    store = ProjectStore(settings.projects)
+    model = llm or load_llm(settings.router)
+    app = FastAPI(title="GLOSSY TeX editor")
+
+    def auth(request: Request) -> None:
+        if settings.token and request.headers.get("authorization") != f"Bearer {settings.token}":
+            raise HTTPException(401, "bad or missing bearer token")
+
+    def project(name: str) -> Project:
+        try:
+            return store.get(name)
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/config", dependencies=[Depends(auth)])
+    def config() -> dict[str, Any]:
+        return {
+            "projects": str(store.root),
+            "templates": store.templates(),
+            "tex": tex.tools(),
+            "llm": model.describe(),
+            "glossy": {"url": settings.glossy_url, "token": settings.glossy_token},
+        }
+
+    @app.get("/projects", dependencies=[Depends(auth)])
+    def projects() -> list[dict[str, Any]]:
+        return store.all()
+
+    @app.post("/projects", dependencies=[Depends(auth)])
+    def new_project(body: NewProject) -> dict[str, Any]:
+        try:
+            p = store.create(body.name, body.template, body.source)
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"name": p.name, "main": p.main}
+
+    @app.get("/projects/{name}", dependencies=[Depends(auth)])
+    def get_project(name: str) -> dict[str, Any]:
+        p = project(name)
+        return {"name": p.name, "main": p.main, "files": p.files(), "pdf": p.pdf.exists(), "history": p.history(10)}
+
+    @app.get("/projects/{name}/file", dependencies=[Depends(auth)])
+    def read_file(name: str, path: str) -> dict[str, Any]:
+        try:
+            text, version = project(name).read(path)
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"path": path, "text": text, "version": version}
+
+    @app.put("/projects/{name}/file", dependencies=[Depends(auth)])
+    def write_file(name: str, body: FileWrite) -> dict[str, Any]:
+        try:
+            version = project(name).write(body.path, body.text, body.base)
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        except Conflict as e:
+            raise HTTPException(409, str(e)) from e
+        return {"path": body.path, "version": version}
+
+    @app.get("/projects/{name}/asset", dependencies=[Depends(auth)])
+    def asset(name: str, path: str) -> FileResponse:
+        try:
+            return FileResponse(project(name).path(path))
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.post("/projects/{name}/compile", dependencies=[Depends(auth)])
+    def compile_(name: str) -> dict[str, Any]:
+        return tex.compile_project(project(name))
+
+    @app.get("/projects/{name}/pdf", dependencies=[Depends(auth)])
+    def pdf(name: str) -> FileResponse:
+        p = project(name)
+        if not p.pdf.exists():
+            raise HTTPException(404, "not compiled yet")
+        return FileResponse(p.pdf, media_type="application/pdf", headers={"Cache-Control": "no-store"})
+
+    @app.post("/projects/{name}/synctex/edit", dependencies=[Depends(auth)])
+    def synctex_edit(name: str, body: PdfPoint) -> list[dict[str, Any]]:
+        return tex.pdf_to_source(project(name), body.page, body.x, body.y)
+
+    @app.post("/projects/{name}/synctex/view", dependencies=[Depends(auth)])
+    def synctex_view(name: str, body: SourcePoint) -> list[dict[str, Any]]:
+        try:
+            return tex.source_to_pdf(project(name), body.path, body.line, body.column)
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.post("/projects/{name}/annotations", dependencies=[Depends(auth)])
+    def annotations(name: str, body: AnnotationBatch) -> dict[str, Any]:
+        p = project(name)
+        try:
+            complete = model.completer(body.model)
+        except LLMError as e:
+            raise HTTPException(400, str(e)) from e
+        made = props.propose_all(p, body.annotations, complete, body.model or model.default, settings.context_lines)
+        return {"proposals": made}
+
+    @app.get("/projects/{name}/proposals", dependencies=[Depends(auth)])
+    def list_proposals(name: str) -> list[dict[str, Any]]:
+        return sorted(project(name).proposals().values(), key=lambda r: -r["created"])
+
+    @app.post("/projects/{name}/proposals/{pid}/accept", dependencies=[Depends(auth)])
+    def accept(name: str, pid: str) -> dict[str, Any]:
+        try:
+            return props.accept(project(name), pid)
+        except KeyError as e:
+            raise HTTPException(404, f"no proposal {pid}") from e
+        except Conflict as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/projects/{name}/proposals/{pid}/reject", dependencies=[Depends(auth)])
+    def reject(name: str, pid: str) -> dict[str, Any]:
+        try:
+            return props.reject(project(name), pid)
+        except KeyError as e:
+            raise HTTPException(404, f"no proposal {pid}") from e
+
+    @app.post("/projects/{name}/commit", dependencies=[Depends(auth)])
+    def commit(name: str, message: str = "Save point") -> dict[str, Any]:
+        return {"commit": project(name).commit(message)}
+
+    @app.get("/projects/{name}/history", dependencies=[Depends(auth)])
+    def history(name: str) -> list[dict[str, str]]:
+        return project(name).history(50)
+
+    return app

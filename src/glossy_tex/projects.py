@@ -1,0 +1,216 @@
+"""Projects: a folder of LaTeX sources that is also a git repository.
+
+Layout of a project folder:
+
+    <projects root>/<name>/
+        main.tex, sections/, figures/, refs.bib ...   the sources
+        .build/                                      latexmk output (PDF, SyncTeX, aux, log)
+        .glossy-tex/project.json                     main file, created
+        .glossy-tex/annotations.jsonl                every voice annotation received
+        .glossy-tex/proposals.json                   LLM edit proposals and their status
+        .git/                                        one commit per accepted edit or save point
+
+Paths from the browser are relative to the project folder; anything that
+resolves outside it, or into a hidden folder, is refused.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+TEXT_EXT = {".tex", ".bib", ".sty", ".cls", ".bst", ".bbx", ".cbx", ".txt", ".md", ".cfg", ".def"}
+FIGURE_EXT = {".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"}
+TEMPLATES = Path(__file__).parent / "templates"
+META = ".glossy-tex"
+
+
+class ProjectError(ValueError):
+    """Bad name, bad path, missing file: a 4xx for the caller."""
+
+
+class Conflict(RuntimeError):
+    """The file changed since the version the caller started from."""
+
+
+def version_of(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _git(root: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-c", "user.name=GLOSSY editor", "-c", "user.email=glossy@localhost", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=check,
+        timeout=30,
+    )
+
+
+@dataclass
+class Project:
+    root: Path
+
+    @property
+    def name(self) -> str:
+        return self.root.name
+
+    @property
+    def meta(self) -> dict[str, Any]:
+        p = self.root / META / "project.json"
+        return json.loads(p.read_text()) if p.exists() else {"main": "main.tex"}
+
+    @property
+    def main(self) -> str:
+        return str(self.meta.get("main", "main.tex"))
+
+    @property
+    def build(self) -> Path:
+        return self.root / ".build"
+
+    @property
+    def pdf(self) -> Path:
+        return self.build / (Path(self.main).stem + ".pdf")
+
+    def path(self, rel: str, must_exist: bool = True) -> Path:
+        rel = rel.replace("\\", "/").lstrip("/")
+        if not rel or any(part.startswith(".") for part in Path(rel).parts):
+            raise ProjectError(f"not a project file: {rel!r}")
+        p = (self.root / rel).resolve()
+        if self.root.resolve() not in p.parents:
+            raise ProjectError(f"outside the project: {rel!r}")
+        if must_exist and not p.is_file():
+            raise ProjectError(f"no such file: {rel}")
+        return p
+
+    def rel(self, p: str | Path) -> str:
+        return str(Path(p).resolve().relative_to(self.root.resolve()))
+
+    def files(self) -> list[dict[str, Any]]:
+        out = []
+        for p in sorted(self.root.rglob("*")):
+            r = p.relative_to(self.root)
+            if not p.is_file() or any(part.startswith(".") for part in r.parts):
+                continue
+            ext = p.suffix.lower()
+            kind = "text" if ext in TEXT_EXT else "figure" if ext in FIGURE_EXT else "other"
+            out.append({"path": str(r), "kind": kind, "size": p.stat().st_size, "main": str(r) == self.main})
+        return out
+
+    def read(self, rel: str) -> tuple[str, str]:
+        p = self.path(rel)
+        if p.suffix.lower() not in TEXT_EXT:
+            raise ProjectError(f"not a text file: {rel}")
+        text = p.read_text(errors="replace")
+        return text, version_of(text)
+
+    def write(self, rel: str, text: str, base: str | None) -> str:
+        """Write a text file. base is the version the edit started from: if the
+        file has changed since, nothing is written (Conflict). base=None only
+        for new files."""
+        p = self.path(rel, must_exist=False)
+        if p.suffix.lower() not in TEXT_EXT:
+            raise ProjectError(f"only text files can be written: {rel}")
+        if p.exists():
+            current = version_of(p.read_text(errors="replace"))
+            if base != current:
+                raise Conflict(f"{rel} changed since version {base}; current is {current}")
+        elif base is not None:
+            raise Conflict(f"{rel} no longer exists")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        return version_of(text)
+
+    # ---- versions -------------------------------------------------------------
+
+    def commit(self, message: str) -> str | None:
+        if not (self.root / ".git").exists() or not shutil.which("git"):
+            return None
+        _git(self.root, "add", "-A")
+        r = _git(self.root, "commit", "-q", "-m", message)
+        if r.returncode != 0:
+            return None  # nothing to commit
+        return _git(self.root, "rev-parse", "--short", "HEAD").stdout.strip()
+
+    def history(self, n: int = 30) -> list[dict[str, str]]:
+        if not (self.root / ".git").exists():
+            return []
+        r = _git(self.root, "log", f"-{n}", "--pretty=format:%h%x09%aI%x09%s")
+        return [dict(zip(("id", "time", "message"), ln.split("\t", 2), strict=False)) for ln in r.stdout.splitlines()]
+
+    # ---- annotations and proposals ---------------------------------------------
+
+    def _metafile(self, name: str) -> Path:
+        d = self.root / META
+        d.mkdir(exist_ok=True)
+        return d / name
+
+    def add_annotations(self, anns: list[dict[str, Any]]) -> None:
+        with self._metafile("annotations.jsonl").open("a") as f:
+            for a in anns:
+                f.write(json.dumps({"received": time.time(), **a}) + "\n")
+
+    def proposals(self) -> dict[str, dict[str, Any]]:
+        p = self._metafile("proposals.json")
+        return json.loads(p.read_text()) if p.exists() else {}
+
+    def save_proposals(self, props: dict[str, dict[str, Any]]) -> None:
+        p = self._metafile("proposals.json")
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(props, indent=1))
+        tmp.replace(p)
+
+
+class ProjectStore:
+    def __init__(self, root: str | Path):
+        self.root = Path(root).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def all(self) -> list[dict[str, Any]]:
+        out = []
+        for d in sorted(self.root.iterdir()):
+            if d.is_dir() and (d / META / "project.json").exists():
+                pr = Project(d)
+                out.append({"name": pr.name, "main": pr.main, "pdf": pr.pdf.exists(), "modified": d.stat().st_mtime})
+        return out
+
+    def get(self, name: str) -> Project:
+        if not NAME.match(name):
+            raise ProjectError(f"bad project name: {name!r}")
+        d = self.root / name
+        if not (d / META / "project.json").exists():
+            raise ProjectError(f"no such project: {name}")
+        return Project(d)
+
+    @staticmethod
+    def templates() -> list[str]:
+        return sorted(p.name for p in TEMPLATES.iterdir() if p.is_dir())
+
+    def create(self, name: str, template: str = "article", source: str | Path | None = None) -> Project:
+        """A new project from a template, or a copy of an existing folder of sources."""
+        if not NAME.match(name):
+            raise ProjectError("names are letters, digits, '.', '_' and '-' (up to 64)")
+        d = self.root / name
+        if d.exists():
+            raise ProjectError(f"{name} already exists")
+        src = Path(source).expanduser() if source else TEMPLATES / template
+        if not src.is_dir():
+            raise ProjectError(f"no such template or folder: {source if source else template}")
+        shutil.copytree(src, d, ignore=shutil.ignore_patterns(".git", ".build", META, "*.aux", "*.log", "*.synctex.gz"))
+        main = "main.tex" if (d / "main.tex").exists() else next((p.name for p in d.glob("*.tex")), "main.tex")
+        (d / META).mkdir()
+        (d / META / "project.json").write_text(json.dumps({"main": main, "created": time.time()}, indent=1))
+        (d / ".gitignore").write_text(".build/\n.glossy-tex/*\n!.glossy-tex/project.json\n")
+        if shutil.which("git"):
+            _git(d, "init", "-q")
+            Project(d).commit(f"Create {name} from {'folder ' + str(src) if source else 'template ' + template}")
+        return Project(d)

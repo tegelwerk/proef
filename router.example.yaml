@@ -1,0 +1,25 @@
+# LiteLLM Router for glossy-tex. Copy to router.yaml and edit.
+# Keys are read from the environment ("os.environ/NAME"), never stored here.
+default: frontier
+model_list:
+  - model_name: frontier            # what the editor asks for
+    litellm_params:
+      model: anthropic/claude-sonnet-4-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: frontier            # same alias again = fallback / load-balancing
+    litellm_params:
+      model: openai/gpt-4.1
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: fast
+    litellm_params:
+      model: openai/gpt-4.1-mini
+      api_key: os.environ/OPENAI_API_KEY
+  # A LiteLLM proxy you run yourself (e.g. on the Spark, or a lab gateway):
+  # - model_name: local
+  #   litellm_params:
+  #     model: litellm_proxy/qwen3-32b
+  #     api_base: http://spark.local:4000
+  #     api_key: os.environ/LITELLM_PROXY_KEY
+router_settings:
+  num_retries: 2
+  timeout: 120

@@ -1,0 +1,251 @@
+// Shared editor state: the open project and file, compile results, proposals,
+// what was said, and settings (kept in this browser).
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, setApiToken, type CompileResult, type Config, type ProjectInfo, type Proposal } from "./api";
+
+export type Settings = {
+  glossyToken: string; // bearer token for the GLOSSY server
+  pushKey: string; // held to talk: "Alt" (Option on a Mac), "F8", ...
+  model: string; // router alias; "" = the server's default
+  apiToken: string; // editor API token, if the server requires one
+  autoCompile: boolean; // compile after accepting a proposal
+  mockSpeech: string; // if set, "say" this instead of using the microphone (GLOSSY --mock)
+};
+
+export type Remark = { id: string; text: string; time: number; status: string; proposals: string[] };
+
+const DEFAULTS: Settings = { glossyToken: "dev", pushKey: "Alt", model: "", apiToken: "", autoCompile: true, mockSpeech: "" };
+
+function loadSettings(): Settings {
+  try {
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem("glossy-tex-settings") || "{}") };
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+type Editor = {
+  config: Config | null;
+  configError: string | null;
+  settings: Settings;
+  setSettings: (s: Partial<Settings>) => void;
+  project: ProjectInfo | null;
+  openProject: (name: string) => Promise<void>;
+  refreshProject: () => Promise<void>;
+  path: string | null;
+  text: string;
+  version: string | null;
+  dirty: boolean;
+  openFile: (path: string) => Promise<void>;
+  setText: (t: string) => void;
+  save: () => Promise<boolean>;
+  compile: () => Promise<CompileResult | null>;
+  compiling: boolean;
+  lastCompile: CompileResult | null;
+  pdfVersion: number;
+  proposals: Proposal[];
+  refreshProposals: () => Promise<void>;
+  addProposals: (p: Proposal[]) => void;
+  accept: (id: string) => Promise<void>;
+  reject: (id: string) => Promise<void>;
+  remarks: Remark[];
+  addRemark: (r: Remark) => void;
+  updateRemark: (id: string, r: Partial<Remark>) => void;
+  message: string | null;
+  say: (m: string | null) => void;
+  jump: { path: string; line: number; n: number } | null;
+  jumpTo: (path: string, line: number) => Promise<void>;
+};
+
+const Ctx = createContext<Editor | null>(null);
+
+export function useEditor(): Editor {
+  const e = useContext(Ctx);
+  if (!e) throw new Error("useEditor outside EditorProvider");
+  return e;
+}
+
+export function EditorProvider({ children }: { children: ReactNode }) {
+  const [config, setConfig] = useState<Config | null>(null);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [settings, setSettingsState] = useState<Settings>(loadSettings);
+  const [project, setProject] = useState<ProjectInfo | null>(null);
+  const [path, setPath] = useState<string | null>(null);
+  const [text, setTextState] = useState("");
+  const [version, setVersion] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [compiling, setCompiling] = useState(false);
+  const [lastCompile, setLastCompile] = useState<CompileResult | null>(null);
+  const [pdfVersion, setPdfVersion] = useState(0);
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [remarks, setRemarks] = useState<Remark[]>([]);
+  const [message, say] = useState<string | null>(null);
+  const [jump, setJump] = useState<{ path: string; line: number; n: number } | null>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
+
+  const setSettings = useCallback((s: Partial<Settings>) => {
+    setSettingsState((old) => {
+      const next = { ...old, ...s };
+      try {
+        localStorage.setItem("glossy-tex-settings", JSON.stringify(next));
+      } catch {
+        /* storage may be unavailable */
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    setApiToken(settings.apiToken);
+    api.config().then(setConfig, (e: Error) => setConfigError(e.message));
+  }, [settings.apiToken]);
+
+  // Reopen the last project after a reload.
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (reopened.current) return;
+    reopened.current = true;
+    let last: string | null = null;
+    try {
+      last = localStorage.getItem("glossy-tex-project");
+    } catch {
+      /* storage may be unavailable */
+    }
+    if (last) openProject(last).catch(() => undefined);
+    // openProject is stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const refreshProject = useCallback(async () => {
+    if (project) setProject(await api.project(project.name));
+  }, [project]);
+
+  const refreshProposals = useCallback(async () => {
+    if (project) setProposals(await api.proposals(project.name));
+  }, [project]);
+
+  const openFile = useCallback(
+    async (p: string, name?: string) => {
+      const proj = name || project?.name;
+      if (!proj) return;
+      const f = await api.read(proj, p);
+      setPath(p);
+      setTextState(f.text);
+      setVersion(f.version);
+      setDirty(false);
+    },
+    [project],
+  );
+
+  const openProject = useCallback(async (name: string) => {
+    const info = await api.project(name);
+    try {
+      localStorage.setItem("glossy-tex-project", name);
+    } catch {
+      /* storage may be unavailable */
+    }
+    setProject(info);
+    setProposals(await api.proposals(name));
+    setLastCompile(null);
+    setPdfVersion(info.pdf ? Date.now() : 0);
+    const f = await api.read(name, info.main);
+    setPath(info.main);
+    setTextState(f.text);
+    setVersion(f.version);
+    setDirty(false);
+  }, []);
+
+  const setText = useCallback((t: string) => {
+    setTextState(t);
+    setDirty(true);
+  }, []);
+
+  const save = useCallback(async () => {
+    if (!project || !path || !dirty) return true;
+    try {
+      const r = await api.write(project.name, path, textRef.current, version);
+      setVersion(r.version);
+      setDirty(false);
+      return true;
+    } catch (e) {
+      const err = e as Error & { status?: number };
+      say(err.status === 409 ? `${path} changed on the server; reload it before saving (your text is still here).` : err.message);
+      return false;
+    }
+  }, [project, path, dirty, version]);
+
+  const compile = useCallback(async () => {
+    if (!project) return null;
+    if (!(await save())) return null;
+    setCompiling(true);
+    try {
+      const r = await api.compile(project.name);
+      setLastCompile(r);
+      if (r.pdf) setPdfVersion(Date.now());
+      say(r.ok ? `Compiled in ${r.seconds}s` : r.error || `${r.errors?.length || 0} error(s); see Log`);
+      return r;
+    } finally {
+      setCompiling(false);
+    }
+  }, [project, save]);
+
+  const addProposals = useCallback((p: Proposal[]) => setProposals((old) => [...p, ...old]), []);
+
+  const accept = useCallback(
+    async (id: string) => {
+      if (!project) return;
+      const rec = proposals.find((p) => p.id === id);
+      if (rec?.file && rec.file === path && dirty && !(await save())) return;
+      try {
+        const done = await api.accept(project.name, id);
+        setProposals((old) => old.map((p) => (p.id === id ? done : p)));
+        if (done.file && done.file === path) await openFile(done.file);
+        say(`Applied to ${done.file}${done.commit ? ` (commit ${done.commit})` : ""}`);
+        if (settings.autoCompile) await compile();
+      } catch (e) {
+        say((e as Error).message);
+      }
+    },
+    [project, proposals, path, dirty, save, openFile, settings.autoCompile, compile],
+  );
+
+  const reject = useCallback(
+    async (id: string) => {
+      if (!project) return;
+      const done = await api.reject(project.name, id);
+      setProposals((old) => old.map((p) => (p.id === id ? done : p)));
+    },
+    [project],
+  );
+
+  const addRemark = useCallback((r: Remark) => setRemarks((old) => [r, ...old].slice(0, 100)), []);
+  const updateRemark = useCallback(
+    (id: string, r: Partial<Remark>) => setRemarks((old) => old.map((x) => (x.id === id ? { ...x, ...r } : x))),
+    [],
+  );
+
+  const jumpTo = useCallback(
+    async (p: string, line: number) => {
+      if (p !== path) {
+        if (dirty && !(await save())) return;
+        await openFile(p);
+      }
+      setJump({ path: p, line, n: Date.now() });
+    },
+    [path, dirty, save, openFile],
+  );
+
+  const value = useMemo<Editor>(
+    () => ({
+      config, configError, settings, setSettings, project, openProject, refreshProject, path, text, version, dirty,
+      openFile, setText, save, compile, compiling, lastCompile, pdfVersion, proposals, refreshProposals, addProposals,
+      accept, reject, remarks, addRemark, updateRemark, message, say, jump, jumpTo,
+    }),
+    [config, configError, settings, setSettings, project, openProject, refreshProject, path, text, version, dirty,
+     openFile, setText, save, compile, compiling, lastCompile, pdfVersion, proposals, refreshProposals, addProposals,
+     accept, reject, remarks, addRemark, updateRemark, message, jump, jumpTo],
+  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
