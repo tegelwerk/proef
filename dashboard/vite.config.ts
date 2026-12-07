@@ -6,9 +6,11 @@ import react from "@vitejs/plugin-react";
 // (glossy-tex serve), /glossy to the GLOSSY server for push-to-talk.
 const API = process.env.GLOSSY_TEX_API || "http://127.0.0.1:8020";
 const GLOSSY = process.env.GLOSSY_URL || "http://127.0.0.1:8443";
+// Keys starting with "^" are regular expressions: match whole path segments,
+// so /glossy-tex.svg is not sent to the GLOSSY server.
 const proxy = {
-  "/api": { target: API, rewrite: (p: string) => p.replace(/^\/api/, "") },
-  "/glossy": { target: GLOSSY, ws: true, secure: false, rewrite: (p: string) => p.replace(/^\/glossy/, "") },
+  "^/api(/|$)": { target: API, rewrite: (p: string) => p.replace(/^\/api/, "") },
+  "^/glossy(/|$)": { target: GLOSSY, ws: true, secure: false, rewrite: (p: string) => p.replace(/^\/glossy/, "") },
 };
 const clients = fileURLToPath(new URL("../../clients/js", import.meta.url));
 

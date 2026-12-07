@@ -1,4 +1,7 @@
 :root {
+  /* Finch's content card is white in both themes; the default text colour
+     flips to white when the system is in dark mode. Keep this app light. */
+  color-scheme: light;
   --ink: #1d2230;
   --muted: #667085;
   --rule: #d0d5dd;
@@ -6,6 +9,9 @@
   --hot: #c2410c;
 }
 
+body { color: var(--ink); }
+button, input, select, textarea { color: var(--ink); }
+button:disabled { color: #98a2b3; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .error { color: #b42318; }
