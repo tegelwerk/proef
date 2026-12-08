@@ -34,6 +34,12 @@ code { font-size: 12px; }
 .voice-error { font-size: 12px; color: #b42318; }
 
 .panes { flex: 1; display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(0, 1.1fr); gap: 8px; min-height: 0; }
+.panes.view-tex, .panes.view-pdf { grid-template-columns: 170px minmax(0, 1fr); }
+.panes.view-tex > .pdf, .panes.view-pdf > .source { display: none; }
+.view-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.toolbar .view-switch button { border: none; border-radius: 0; padding: 3px 10px; background: white; color: var(--ink); }
+.toolbar .view-switch button + button { border-left: 1px solid var(--rule); }
+.toolbar .view-switch button.active { background: #e0e7ff; font-weight: 600; }
 .files { overflow: auto; border: 1px solid var(--rule); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 2px; background: white; }
 .files button { text-align: left; border: none; background: none; padding: 3px 6px; border-radius: 4px; cursor: pointer; font-size: 13px; word-break: break-all; }
 .files button.active { background: #e0e7ff; }

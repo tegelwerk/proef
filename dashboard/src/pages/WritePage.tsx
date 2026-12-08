@@ -9,6 +9,9 @@ import SourceEditor, { type SourceEditorHandle } from "../components/SourceEdito
 import { useEditor } from "../state";
 import { VoiceSession, type Result } from "../voice";
 
+type View = "both" | "tex" | "pdf";
+const VIEW_KEY = "glossy-tex-view";
+
 export default function WritePage() {
   const ed = useEditor();
   const nav = useNavigate();
@@ -26,6 +29,28 @@ export default function WritePage() {
   materialRef.current = material;
   const [side, setSide] = useState<"heard" | "inbox">("heard");
   const [outline, setOutline] = useState<OutlineRow[]>([]);
+  // source only, PDF only, or both side by side; remembered in this browser
+  const [view, setViewState] = useState<View>(() => {
+    try {
+      const v = localStorage.getItem(VIEW_KEY);
+      return v === "tex" || v === "pdf" ? v : "both";
+    } catch {
+      return "both";
+    }
+  });
+  const viewRef = useRef<View>(view);
+  viewRef.current = view;
+  const setView = (v: View) => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* private mode: not remembered */
+    }
+  };
+  // a jump to the side that is hidden shows both
+  const showSource = () => viewRef.current === "pdf" && setView("both");
+  const showPdf = () => viewRef.current === "tex" && setView("both");
   const { project, settings } = ed;
   const edRef = useRef(ed);
   edRef.current = ed;
@@ -77,12 +102,15 @@ export default function WritePage() {
       mockSpeech: () => edRef.current.settings.mockSpeech,
       pressContext: () => {
         const ctx: PressContext = {};
-        const sel = source.current?.selection();
+        // only what is on screen counts: a hidden pane's selection is not meant
         const path = edRef.current.path;
-        if (sel && path) ctx.editor = { path, ...sel };
-        const cur = source.current?.cursor();
-        if (cur && path) ctx.cursor = { path, ...cur };
-        ctx.pdf = pdf.current?.selection() || null;
+        if (viewRef.current !== "pdf") {
+          const sel = source.current?.selection();
+          if (sel && path) ctx.editor = { path, ...sel };
+          const cur = source.current?.cursor();
+          if (cur && path) ctx.cursor = { path, ...cur };
+        }
+        ctx.pdf = viewRef.current !== "tex" ? pdf.current?.selection() || null : null;
         const m = materialRef.current;
         ctx.inbox = m ? { id: m.id, name: m.name } : null;
         return ctx as Record<string, unknown>;
@@ -116,6 +144,11 @@ export default function WritePage() {
     else source.current?.goToLine(ed.jump.line);
   }, [ed.jump, ed.path]);
 
+  // a pane that was hidden measures itself again when shown
+  useEffect(() => {
+    if (view !== "pdf") source.current?.refresh();
+  }, [view]);
+
   // the parts of the paper (sections, abstract): click to select one whole
   useEffect(() => {
     if (!project) return;
@@ -125,18 +158,25 @@ export default function WritePage() {
   const toSource = async (page: number, x: number, y: number) => {
     if (!project) return;
     const hits = await api.toSource(project.name, page, x, y);
-    if (hits[0]) await ed.jumpTo(hits[0].path, hits[0].line);
+    if (hits[0]) {
+      showSource();
+      await ed.jumpTo(hits[0].path, hits[0].line);
+    }
     else ed.say("SyncTeX found no source line there");
   };
   const toPdf = async (line: number) => {
     if (!project || !ed.path) return;
     const b = await api.toPdf(project.name, ed.path, line);
-    if (b.length) setBoxes(b);
+    if (b.length) {
+      showPdf();
+      setBoxes(b);
+    }
     else ed.say("SyncTeX found no place in the PDF for that line (compile first?)");
   };
 
   const goToProposal = async (p: Proposal) => {
     if (!project || !p.file) return;
+    showSource();
     await ed.jumpTo(p.file, p.line_start || 1);
     const b = await api.toPdf(project.name, p.file, p.line_start || 1).catch(() => []);
     if (b.length) setBoxes(b);
@@ -165,13 +205,24 @@ export default function WritePage() {
           {voiceState === "recording" ? "Listening…" : voiceState === "connecting" ? "Connecting…" : voiceState === "error" ? "Voice off" : `Hold to talk (${keyName})`}
         </button>
         <span className="sep" />
-        <button onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}>−</button>
-        <span className="muted">{Math.round(zoom * 100)}%</span>
-        <button onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}>+</button>
+        <div className="view-switch" role="radiogroup" aria-label="view">
+          {(["tex", "both", "pdf"] as View[]).map((v) => (
+            <button key={v} role="radio" aria-checked={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)}>
+              {v === "tex" ? "TeX" : v === "pdf" ? "PDF" : "Both"}
+            </button>
+          ))}
+        </div>
+        {view !== "tex" && (
+          <>
+            <button onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}>−</button>
+            <span className="muted">{Math.round(zoom * 100)}%</span>
+            <button onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}>+</button>
+          </>
+        )}
         {ed.message && <span className="message" onClick={() => ed.say(null)}>{ed.message}</span>}
       </div>
       {voiceMsg && <div className="voice-error">{voiceMsg}</div>}
-      <div className="panes">
+      <div className={`panes view-${view}`}>
         <aside className="files">
           {textFiles.map((f) => (
             <button key={f.path} className={f.path === ed.path ? "active" : ""} onClick={async () => { if (await ed.save()) await ed.openFile(f.path); }}>
@@ -186,6 +237,7 @@ export default function WritePage() {
               title={`select ${o.label} (${o.words} words), then talk: “summarize this”`}
               onClick={async () => {
                 if (o.file !== ed.path && !(await ed.save())) return;
+                showSource();
                 await ed.jumpTo(o.file, o.line_start, { from: o.start, to: o.end });
               }}
             >

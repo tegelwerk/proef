@@ -82,6 +82,7 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 | | |
 | --- | --- |
 | Hold Option/Alt (configurable: F8, Control, Space) | push-to-talk; works while the cursor is in the source |
+| TeX · Both · PDF (Write toolbar) | source only, PDF only, or side by side; remembered in this browser. A jump to the hidden side (double-click the PDF, ⌘/Ctrl-J, "go to" on a proposal) shows both. |
 | ⌘/Ctrl-S | save |
 | ⌘/Ctrl-Enter | save and compile |
 | ⌘/Ctrl-J | show the cursor's line in the PDF (SyncTeX) |

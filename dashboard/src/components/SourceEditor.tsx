@@ -14,6 +14,7 @@ export type SourceEditorHandle = {
   selection: () => SourceSelection | null;
   cursor: () => { pos: number; line: number; focused: boolean } | null;
   select: (from: number, to: number) => void;
+  refresh: () => void;
   goToLine: (line: number) => void;
   cursorLine: () => number;
   flash: (from: number, to: number) => void;
@@ -103,6 +104,12 @@ const SourceEditor = forwardRef<SourceEditorHandle, Props>(function SourceEditor
       if (!v) return null;
       const head = v.state.selection.main.head;
       return { pos: head, line: v.state.doc.lineAt(head).number, focused: v.hasFocus };
+    },
+    refresh() {
+      const v = view.current;
+      if (!v) return;
+      v.requestMeasure();
+      v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: "center" }) });
     },
     select(from: number, to: number) {
       const v = view.current;
