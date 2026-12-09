@@ -79,7 +79,8 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [compiling, setCompiling] = useState(false);
-  const [lastCompile, setLastCompile] = useState<CompileResult | null>(null);
+  const [lastCompile, setLastCompileState] = useState<CompileResult | null>(null);
+  const setLastCompile = useCallback((r: CompileResult | null) => setLastCompileState(r ? { time: Date.now() / 1000, ...r } : r), []);
   const [pdfVersion, setPdfVersion] = useState(0);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [remarks, setRemarks] = useState<Remark[]>([]);
@@ -169,7 +170,9 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     }
     setProject(info);
     setProposals(await api.proposals(name));
-    setLastCompile(null);
+    // the last compile's problems, kept by the server across reloads
+    const last = await api.lastCompile(name).catch(() => null);
+    setLastCompile(last && !last.none ? last : null);
     setPdfVersion(info.pdf ? Date.now() : 0);
     const f = await api.read(name, info.main);
     setPath(info.main);
@@ -204,6 +207,8 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     try {
       const r = await api.compile(project.name);
       setLastCompile(r);
+      // fixes for problems that are gone are resolved now, new flags may have arrived
+      setProposals(await api.proposals(project.name));
       if (r.pdf) setPdfVersion(Date.now());
       say(r.ok ? `Compiled in ${r.seconds}s` : r.error || `${r.errors?.length || 0} error(s); see Log`);
       if (r.suggesting) watchSuggestions(); // house-style suggestions for the sections that changed
@@ -226,7 +231,8 @@ export function EditorProvider({ children }: { children: ReactNode }) {
         if (done.file && done.file === path) await openFile(done.file);
         say(`Applied to ${done.file}${done.commit ? ` (commit ${done.commit})` : ""}${done.suggesting ? "; looking for the same change elsewhere…" : ""}`);
         if (done.suggesting) watchSuggestions();
-        if (settings.autoCompile) await compile();
+        // a compile fix is confirmed by compiling, whatever the auto-compile setting
+        if (settings.autoCompile || done.kind === "compile-fix") await compile();
       } catch (e) {
         say((e as Error).message);
       }

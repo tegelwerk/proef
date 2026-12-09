@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, type ContextConfig, type ContextConfigView, type PaperContextView, type RuleRow, type SummaryState } from "../api";
 import { useEditor } from "../state";
+import ModelCalls from "../components/ModelCalls";
 
 function usePaperContext() {
   const ed = useEditor();
@@ -116,6 +117,16 @@ export function PaperSummaries() {
   return (
     <Paper size="full" title="Summaries">
       <SummaryList project={ed.project.name} initial={c.summaries} />
+    </Paper>
+  );
+}
+
+export function PaperModelCalls() {
+  const ed = useEditor();
+  if (!ed.project) return <div className="empty">No project open.</div>;
+  return (
+    <Paper size="full" title="Model calls, exactly as sent and received">
+      <ModelCalls project={ed.project.name} />
     </Paper>
   );
 }

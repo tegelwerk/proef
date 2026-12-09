@@ -4,7 +4,7 @@ import ProjectsPage from "./pages/ProjectsPage";
 import WritePage from "./pages/WritePage";
 import ReviewPage from "./pages/ReviewPage";
 import VersionsPage from "./pages/VersionsPage";
-import { PaperSent, PaperSettings, PaperStyle, PaperSummaries } from "./pages/PaperPage";
+import { PaperModelCalls, PaperSent, PaperSettings, PaperStyle, PaperSummaries } from "./pages/PaperPage";
 import SettingsPage from "./pages/SettingsPage";
 
 // The workflow, top to bottom: open a paper, write, review, look back; then what
@@ -30,6 +30,7 @@ const routes: RouteItem[] = [
       { path: "style", label: "House style", element: <PaperStyle /> },
       { path: "summaries", label: "Summaries", element: <PaperSummaries /> },
       { path: "sent", label: "What is sent", element: <PaperSent /> },
+      { path: "calls", label: "Model calls", element: <PaperModelCalls /> },
     ],
   },
   { path: "/settings", label: "Settings", element: <SettingsPage /> },

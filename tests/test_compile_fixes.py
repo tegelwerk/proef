@@ -75,3 +75,19 @@ def test_a_fix_outside_the_sources_is_a_note_and_gone_problems_resolve(tmp_path:
     assert rec["status"] == "note" and "no place in your sources" in rec["note"]
     c.post("/projects/paper/compile")  # x1 is not among the problems any more
     assert p.proposals()[rec["id"]]["status"] == "resolved"
+
+
+def test_last_compile_is_kept_and_knows_when_it_is_stale(tmp_path: Path):
+    import time as _time
+
+    c = TestClient(create_app(Settings(projects=str(tmp_path), router=None), llm=FixLLM()))  # type: ignore[arg-type]
+    c.post("/projects", json={"name": "paper", "template": "article"})
+    assert c.get("/projects/paper/compile/last").json() == {"none": True}
+    c.post("/projects/paper/compile")
+    last = c.get("/projects/paper/compile/last").json()
+    assert "errors" in last and last["stale"] is False
+    _time.sleep(0.05)
+    a = tmp_path / "paper/sections/anatomy.tex"
+    a.write_text(a.read_text() + "\n% edited\n")
+    last = c.get("/projects/paper/compile/last").json()
+    assert last["stale"] is True and last["changed"] == ["sections/anatomy.tex"]

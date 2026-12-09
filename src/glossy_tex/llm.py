@@ -43,12 +43,18 @@ class Completer:
     """A callable that sends messages and returns the reply text; ``calls``
     keeps the token usage of each call (prompt, completion, cached)."""
 
-    def __init__(self, fn: Callable[..., tuple[str, dict[str, Any]]]):
+    def __init__(self, fn: Callable[..., Any]):
         self._fn = fn
         self.calls: list[dict[str, Any]] = []
+        # what went out and came back on the last call, exactly (for the model-call log)
+        self.last_exchange: dict[str, Any] | None = None
 
     def __call__(self, messages: list[dict[str, Any]], max_tokens: int | None = None) -> str:
-        text, usage = self._fn(messages, max_tokens=max_tokens) if max_tokens else self._fn(messages)
+        self.last_exchange = None
+        res = self._fn(messages, max_tokens=max_tokens) if max_tokens else self._fn(messages)
+        text, usage = res[0], res[1]
+        if len(res) > 2:
+            self.last_exchange = res[2]
         self.calls.append(usage)
         return text
 
@@ -166,11 +172,21 @@ class RouterLLM:
         if name not in self.aliases:
             raise LLMError(f"unknown model alias {name!r}; have {self.aliases}")
 
-        def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> tuple[str, dict[str, Any]]:
+        def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> tuple[Any, ...]:
             msgs = messages if self.caching else strip_cache_control(messages)
             extra = {"max_tokens": max_tokens + self.headroom} if max_tokens else {}
             r = self.router().completion(model=name, messages=msgs, temperature=0, **extra)
-            return strip_thinking(str(r.choices[0].message.content or "")), {"alias": name, **_usage(r)}
+            msg = r.choices[0].message
+            raw = str(msg.content or "")
+            exchange = {
+                "sent": msgs,
+                "params": {"model": name, "temperature": 0, **extra},
+                "served_by": getattr(r, "model", None),
+                "raw": raw,
+                "reasoning": getattr(msg, "reasoning_content", None),
+                "finish_reason": getattr(r.choices[0], "finish_reason", None),
+            }
+            return strip_thinking(raw), {"alias": name, **_usage(r)}, exchange
 
         return Completer(complete)
 

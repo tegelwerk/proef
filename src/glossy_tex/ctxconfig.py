@@ -38,6 +38,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "mute_below_percent": 25,
     },
     "suggestions": {"max_open": 12},
+    "llm_log": {"enabled": True, "keep": 300},
     "consistency": {"plain": True, "model": "", "max_flags": 10, "max_chars": 300000},
     "sweep": {
         "auto": True,
@@ -74,6 +75,7 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("sweep", "max_learned"): (0, 100),
     ("sweep", "settle_after"): (1, 20),
     ("suggestions", "max_open"): (1, 500),
+    ("llm_log", "keep"): (10, 10000),
     ("sweep", "max_chars"): (10000, 2000000),
 }
 
@@ -112,6 +114,10 @@ decisions:
 
 inbox:
   material_chars: {inbox[material_chars]}  # longer Inbox material is condensed first
+
+llm_log:                     # every model call, as sent and received (Paper -> Model calls); local only
+  enabled: {llm_log[enabled]}
+  keep: {llm_log[keep]}                # the newest calls kept
 
 suggestions:
   max_open: {suggestions[max_open]}            # background checks pause while this many suggestions are open

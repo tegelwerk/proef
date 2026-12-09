@@ -7,9 +7,11 @@ A bearer token is required when one is configured (GLOSSY_TEX_TOKEN).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
+import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -20,7 +22,7 @@ from . import compile as tex
 from . import compile_fixes as cf
 from . import consistency as cs
 from . import context as ctx
-from . import ctxconfig, inbox
+from . import ctxconfig, inbox, llmlog
 from . import proposals as props
 from . import regions as rg
 from . import repeats as rp
@@ -171,8 +173,8 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             return None
         want = ctxconfig.load(p)["summaries"]["model"]
         if want and want in getattr(model, "aliases", []) and f() is not None:
-            return model.completer(want)
-        return f()
+            return llmlog.wrap(p, model.completer(want), want)
+        return llmlog.wrap(p, f(), "summary")
 
     def refresh_summaries(p: Any) -> None:
         """Summaries catch up in the background when a section changed."""
@@ -186,13 +188,16 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         cfg = ctxconfig.load(p)
         for a in (cfg["rules"]["model"], cfg["model"]["edits"]):
             if a and a in getattr(model, "aliases", []):
-                return model.completer(a), a
-        return model.completer(None), getattr(model, "default", "")
+                return llmlog.wrap(p, model.completer(a), a), a
+        return llmlog.wrap(p, model.completer(None), None), getattr(model, "default", "")
 
     @app.post("/projects/{name}/compile", dependencies=[Depends(auth)])
     def compile_(name: str) -> dict[str, Any]:
         p = project(name)
         out = tex.compile_project(p)
+        out["time"] = time.time()
+        with contextlib.suppress(OSError):  # kept, so a reload still shows the problems
+            (p.root / ".glossy-tex" / "last-compile.json").write_text(json.dumps(out))
         refresh_summaries(p)
         if "errors" in out:  # fixes for problems that are gone are resolved
             out["fixes_resolved"] = cf.stale(p, out["errors"] + out.get("warnings", []))
@@ -211,8 +216,8 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         cfg = ctxconfig.load(p)
         for a in (cfg["consistency"]["model"], cfg["model"]["edits"]):
             if a and a in getattr(model, "aliases", []):
-                return model.completer(a), a
-        return model.completer(None), getattr(model, "default", "")
+                return llmlog.wrap(p, model.completer(a), a), a
+        return llmlog.wrap(p, model.completer(None), None), getattr(model, "default", "")
 
     def _last_consistency(p: Any) -> Any:
         f = p.root / ".glossy-tex" / "consistency-last.json"
@@ -243,6 +248,24 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         _consistency_running[p.name] = True
         threading.Thread(target=_run_consistency, args=(p,), daemon=True).start()
         return {"running": True}
+
+    @app.get("/projects/{name}/compile/last", dependencies=[Depends(auth)])
+    def last_compile(name: str) -> dict[str, Any]:
+        """The last compile's result, and whether a source changed after it."""
+        p = project(name)
+        f = p.root / ".glossy-tex" / "last-compile.json"
+        if not f.exists():
+            return {"none": True}
+        out = json.loads(f.read_text())
+        t = float(out.get("time") or 0)
+        changed = [
+            str(x.relative_to(p.root))
+            for x in p.root.rglob("*")
+            if x.suffix in (".tex", ".bib", ".sty", ".cls")
+            and not any(part.startswith(".") for part in x.relative_to(p.root).parts)
+            and x.stat().st_mtime > t
+        ]
+        return {**out, "stale": bool(changed), "changed": sorted(changed)[:20]}
 
     @app.get("/projects/{name}/rules", dependencies=[Depends(auth)])
     def rules_overview(name: str) -> dict[str, Any]:
@@ -296,8 +319,8 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         cfg = ctxconfig.load(p)
         for a in (asked, cfg["sweep"]["model"], cfg["model"]["edits"]):
             if a and a in aliases:
-                return model.completer(a), a
-        return model.completer(None), getattr(model, "default", "")
+                return llmlog.wrap(p, model.completer(a), a), a
+        return llmlog.wrap(p, model.completer(None), None), getattr(model, "default", "")
 
     def start_sweep(p: Any, body: SweepRequest | None = None, wait: bool = False) -> dict[str, Any]:
         cfg = ctxconfig.load(p)["sweep"]
@@ -317,8 +340,8 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         aliases = getattr(model, "aliases", [])
         for a in (cfg["repeats"]["model"], "fast", cfg["model"]["edits"]):
             if a and a in aliases:
-                return model.completer(a), a
-        return model.completer(None), getattr(model, "default", "")
+                return llmlog.wrap(p, model.completer(a), a), a
+        return llmlog.wrap(p, model.completer(None), None), getattr(model, "default", "")
 
     @app.get("/projects/{name}/suggestions", dependencies=[Depends(auth)])
     def suggestions(name: str) -> dict[str, Any]:
@@ -346,6 +369,28 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     def sweep_status(name: str) -> dict[str, Any]:
         return sw.status(project(name))
 
+    @app.get("/projects/{name}/llm-log", dependencies=[Depends(auth)])
+    def llm_log(name: str, limit: int = 100, purpose: str | None = None) -> dict[str, Any]:
+        """The newest model calls first, in brief; GET .../llm-log/{id} for one in full."""
+        p = project(name)
+        rows = [llmlog.summary(e) for e in reversed(llmlog.entries(p))]
+        purposes = sorted({r["purpose"] for r in rows if r["purpose"]})
+        if purpose:
+            rows = [r for r in rows if r["purpose"] == purpose]
+        return {"calls": rows[:limit], "total": len(rows), "purposes": purposes, "config": ctxconfig.load(p)["llm_log"]}
+
+    @app.get("/projects/{name}/llm-log/{cid}", dependencies=[Depends(auth)])
+    def llm_log_entry(name: str, cid: str) -> dict[str, Any]:
+        for e in llmlog.entries(project(name)):
+            if e.get("id") == cid:
+                return e
+        raise HTTPException(404, f"no logged call {cid}")
+
+    @app.delete("/projects/{name}/llm-log", dependencies=[Depends(auth)])
+    def llm_log_clear(name: str) -> dict[str, str]:
+        llmlog.clear(project(name))
+        return {"cleared": name}
+
     @app.post("/projects/{name}/compile-fixes", dependencies=[Depends(auth)])
     def compile_fixes(name: str, body: FixRequest) -> dict[str, Any]:
         """A fix (or a note) for each compile problem the author picked."""
@@ -353,7 +398,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         paper_alias = ctxconfig.load(p)["model"]["edits"]
         alias = body.model or (paper_alias if paper_alias in getattr(model, "aliases", []) else None)
         try:
-            complete = model.completer(alias)
+            complete = llmlog.wrap(p, model.completer(alias), alias)
         except LLMError as e:
             raise HTTPException(400, str(e)) from e
         paper = ctx.paper_context(p, cache=getattr(model, "caching", False))
@@ -425,13 +470,13 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             paper_alias = ""
         alias = body.model or paper_alias or None
         try:
-            complete = model.completer(alias)
+            complete = llmlog.wrap(p, model.completer(alias), alias)
         except LLMError as e:
             raise HTTPException(400, str(e)) from e
         paper = ctx.paper_context(p, cache=getattr(model, "caching", False))
         # routing a remark that names no place is a small call: a "fast" alias if there is one
         aliases = getattr(model, "aliases", [])
-        route = model.completer("fast") if "fast" in aliases and alias != "fast" else None
+        route = llmlog.wrap(p, model.completer("fast"), "fast") if "fast" in aliases and alias != "fast" else None
         lines = ctxconfig.load(p)["source_window"]["lines"]
         made = props.propose_all(p, body.annotations, complete, alias or model.default, lines, paper, route)
         refresh_summaries(p)

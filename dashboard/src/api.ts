@@ -25,6 +25,10 @@ export type CompileResult = {
   log_tail?: string;
   error?: string;
   suggesting?: boolean; // a house-style check started on the sections that changed
+  time?: number; // when it ran (seconds)
+  stale?: boolean; // from /compile/last: a source changed after it
+  changed?: string[];
+  fixes_resolved?: number;
 };
 export type Proposal = {
   id: string;
@@ -108,6 +112,37 @@ export type RulesView = {
   running: boolean;
   last: { time: number; checked: string[]; fixes: number; flags: number; dropped: string[]; error: string | null } | null;
 };
+export type LlmCallRow = {
+  id: string;
+  time: number;
+  purpose: string;
+  alias: string | null;
+  seconds: number;
+  error: string | null;
+  sent_chars: number;
+  reply_chars: number;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  cached_tokens: number | null;
+  finish_reason: string | null;
+  first_line: string;
+};
+export type LlmCall = {
+  id: string;
+  time: number;
+  seconds: number;
+  purpose: string;
+  alias: string | null;
+  served_by: string | null;
+  params: Record<string, unknown>;
+  sent: { role: string; content: unknown }[];
+  raw: string | null;
+  reasoning: string | null;
+  used: string | null;
+  finish_reason: string | null;
+  usage: { prompt_tokens?: number; completion_tokens?: number; cached_tokens?: number } | null;
+  error: string | null;
+};
 export type SuggestionState = { running: boolean; stats: Record<string, { accepted: number; dismissed: number }> };
 export type PaperContextView = {
   style_file: string | null;
@@ -187,6 +222,11 @@ export const api = {
   rejectGroup: (name: string, g: string) => call<{ dismissed: number }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/reject`),
   suggestions: (name: string) => call<SuggestionState>("GET", `${P(name)}/suggestions`),
   rules: (name: string) => call<RulesView>("GET", `${P(name)}/rules`),
+  lastCompile: (name: string) => call<CompileResult & { none?: boolean }>("GET", `${P(name)}/compile/last`),
+  llmLog: (name: string, purpose = "") =>
+    call<{ calls: LlmCallRow[]; total: number; purposes: string[] }>("GET", `${P(name)}/llm-log${purpose ? `?purpose=${encodeURIComponent(purpose)}` : ""}`),
+  llmCall: (name: string, id: string) => call<LlmCall>("GET", `${P(name)}/llm-log/${id}`),
+  clearLlmLog: (name: string) => call<unknown>("DELETE", `${P(name)}/llm-log`),
   compileFixes: (name: string, problems: LogLine[], model?: string) =>
     call<{ proposals: Proposal[] }>("POST", `${P(name)}/compile-fixes`, { problems, model: model || null }),
   consistency: (name: string) =>
