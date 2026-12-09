@@ -341,6 +341,12 @@ def accept(p: Project, pid: str) -> dict[str, Any]:
         raise KeyError(pid)
     if rec["status"] != "pending":
         raise Conflict(f"proposal is {rec['status']}, not pending")
+    if rec.get("kind") == "flag":  # looked at: nothing to apply, but it counts as kept
+        rec.update({"status": "accepted", "accepted": time.time()})
+        props[pid] = rec
+        p.save_proposals(props)
+        count(p, [rec], "accepted")
+        return rec
     parts = rec.get("parts") or [{"file": rec["file"], "edits": rec["edits"]}]
     staged = []
     for pt in parts:
@@ -361,7 +367,7 @@ def accept(p: Project, pid: str) -> dict[str, Any]:
         "".join(difflib.unified_diff(cur.splitlines(True), new.splitlines(True), f"a/{f}", f"b/{f}"))
         for f, cur, _, new in staged
     )
-    swept = rec.get("kind") in ("follow-up", "style-rule", "repeat")
+    swept = rec.get("kind") in ("follow-up", "style-rule", "repeat", "rule")
     rec["commit"] = p.commit(rec["instruction"][:80] if swept else f"Voice edit: {rec['instruction'][:70]}")
     props[pid] = rec
     p.save_proposals(props)
@@ -382,7 +388,7 @@ def reject(p: Project, pid: str) -> dict[str, Any]:
     return rec
 
 
-SUGGESTED = ("repeat", "follow-up", "style-rule", "flag")
+SUGGESTED = ("repeat", "follow-up", "style-rule", "rule", "flag")
 
 
 def count(p: Project, recs: list[dict[str, Any]], outcome: str) -> None:
@@ -391,6 +397,9 @@ def count(p: Project, recs: list[dict[str, Any]], outcome: str) -> None:
     recs = [r for r in recs if r.get("source")]
     if not recs:
         return
+    from . import rules
+
+    rules.record(p, recs, outcome)
     f = p.root / ".glossy-tex" / "suggestion_stats.json"
     stats = json.loads(f.read_text()) if f.exists() else {}
     for r in recs:

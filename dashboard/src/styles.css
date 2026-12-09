@@ -184,3 +184,10 @@ mark.word-add { background: #abefc6; color: #05603a; text-decoration: underline;
 .lookover-row button { padding: 3px 12px; }
 .group-bar { display: flex; gap: 10px; align-items: center; border: 1px solid var(--rule); border-left: 3px solid var(--accent); border-radius: 6px; padding: 6px 10px; margin: 4px 0; background: white; font-size: 13px; }
 .group-bar span:first-child { flex: 1; }
+
+/* ---- house-style rules and flags ----------------------------------------------------- */
+.flag-quote { margin: 4px 0; padding: 4px 10px; border-left: 3px solid #f59e0b; background: #fffbeb; font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: pre-wrap; }
+table.rules { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
+table.rules td { padding: 4px 6px; border-bottom: 1px solid #f2f4f7; vertical-align: middle; }
+table.rules tr.muted-rule td:first-child { color: #98a2b3; text-decoration: line-through; }
+table.rules select { padding: 2px 4px; border: 1px solid var(--rule); border-radius: 4px; background: white; color: var(--ink); font-size: 12px; }

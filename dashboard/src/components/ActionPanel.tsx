@@ -89,6 +89,7 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
   }
 
   const isNote = current.status === "note";
+  const isFlag = current.kind === "flag";
   return (
     <div className={`action-panel ${isNote ? "is-note" : ""}`}>
       <header>
@@ -117,11 +118,17 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
         )}
         {!!current.warnings?.length && <div className="warn small">Check: {current.warnings.join("; ")}</div>}
         {current.note && <div className="note">{current.note}</div>}
+        {isFlag && current.span && <blockquote className="flag-quote">{current.span}</blockquote>}
         {current.diff && (isRegion(current) ? <ParaDiff proposal={current} /> : <Diff text={current.diff} compact />)}
       </div>
       <div className="actions">
         {isNote ? (
           <button className="primary" disabled={busy} onClick={() => decide(ed.reject)}>Dismiss</button>
+        ) : isFlag ? (
+          <>
+            <button className="primary" disabled={busy} onClick={() => decide(ed.accept)} title="looked at: counts as useful">Done</button>
+            <button disabled={busy} onClick={() => decide(ed.reject)} title="not useful: counts against its rule">Dismiss</button>
+          </>
         ) : (
           <>
             <button className="primary" disabled={busy} onClick={() => decide(ed.accept)}>{busy ? "Applying…" : "Accept"}</button>
@@ -142,7 +149,7 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
             </button>
           </>
         )}
-        <span className="keys muted small">Tab accept · Esc dismiss · Shift+Tab skip</span>
+        <span className="keys muted small">{isFlag ? "Tab done" : "Tab accept"} · Esc dismiss · Shift+Tab skip</span>
       </div>
     </div>
   );

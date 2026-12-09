@@ -206,11 +206,12 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       setLastCompile(r);
       if (r.pdf) setPdfVersion(Date.now());
       say(r.ok ? `Compiled in ${r.seconds}s` : r.error || `${r.errors?.length || 0} error(s); see Log`);
+      if (r.suggesting) watchSuggestions(); // house-style suggestions for the sections that changed
       return r;
     } finally {
       setCompiling(false);
     }
-  }, [project, save]);
+  }, [project, save, watchSuggestions]);
 
   const addProposals = useCallback((p: Proposal[]) => setProposals((old) => [...p, ...old]), []);
 

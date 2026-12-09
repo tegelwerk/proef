@@ -13,6 +13,7 @@ export type CompileResult = {
   warnings?: LogLine[];
   log_tail?: string;
   error?: string;
+  suggesting?: boolean; // a house-style check started on the sections that changed
 };
 export type Proposal = {
   id: string;
@@ -24,6 +25,8 @@ export type Proposal = {
   confidence?: "high" | "medium" | "low";
   group?: string; // suggestions that can be accepted together
   group_label?: string;
+  rule_id?: string;
+  rule_text?: string;
   suggesting?: boolean; // on an accepted edit: repeats are being looked for
   model: string;
   status: "pending" | "note" | "accepted" | "rejected" | "failed" | "error";
@@ -82,6 +85,13 @@ export type SweepStatus = {
   changed_files: string[];
   running: boolean;
   last: { time: number; made: number; follow_ups: number; rules: number; note: string; error: string | null; dropped: string[] } | null;
+};
+export type RuleRow = { id: string; text: string; kind: "style" | "check"; accepted: number; dismissed: number; muted: boolean; muted_by_hand: boolean | null };
+export type RulesView = {
+  rules: RuleRow[];
+  changed: string[];
+  running: boolean;
+  last: { time: number; checked: string[]; fixes: number; flags: number; dropped: string[]; error: string | null } | null;
 };
 export type SuggestionState = { running: boolean; stats: Record<string, { accepted: number; dismissed: number }> };
 export type PaperContextView = {
@@ -159,6 +169,11 @@ export const api = {
     call<{ accepted: number; left: number; commit: string | null }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/accept`),
   rejectGroup: (name: string, g: string) => call<{ dismissed: number }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/reject`),
   suggestions: (name: string) => call<SuggestionState>("GET", `${P(name)}/suggestions`),
+  rules: (name: string) => call<RulesView>("GET", `${P(name)}/rules`),
+  checkRules: (name: string, everything = false) =>
+    call<{ running: boolean }>("POST", `${P(name)}/rules/check${everything ? "?everything=true" : ""}`),
+  muteRule: (name: string, id: string, muted: "true" | "false" | "auto") =>
+    call<RuleRow[]>("POST", `${P(name)}/rules/${encodeURIComponent(id)}/mute?muted=${muted}`),
   sweepStatus: (name: string) => call<SweepStatus>("GET", `${P(name)}/sweep`),
   sweep: (name: string, follow_ups = true, rules = true) => call<SweepStatus>("POST", `${P(name)}/sweep`, { follow_ups, rules }),
   history: (name: string) => call<Commit[]>("GET", `${P(name)}/history`),

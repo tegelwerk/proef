@@ -5,7 +5,7 @@
 import { Paper } from "@blueskyproject/finch";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, type ContextConfig, type ContextConfigView, type PaperContextView, type SummaryState } from "../api";
+import { api, type ContextConfig, type ContextConfigView, type PaperContextView, type RuleRow, type SummaryState } from "../api";
 import { useEditor } from "../state";
 
 function usePaperContext() {
@@ -55,8 +55,52 @@ export function PaperStyle() {
           "These are the defaults: create glossy-style.md in the project to change them."
         )}
       </p>
+      <RuleList project={ed.project.name} />
+      <h3>The file</h3>
       <pre className="log">{c.style}</pre>
     </Paper>
+  );
+}
+
+// Each rule (bullet lines of the style file, and the plain checks) with how often its
+// suggestions were kept; a rule mutes itself when mostly dismissed, or by hand here
+function RuleList({ project }: { project: string }) {
+  const [rows, setRows] = useState<RuleRow[]>([]);
+  useEffect(() => {
+    api.rules(project).then((v) => setRows(v.rules), () => setRows([]));
+  }, [project]);
+  const set = async (r: RuleRow, m: "true" | "false" | "auto") => setRows(await api.muteRule(project, r.id, m));
+  if (!rows.length) return null;
+  return (
+    <>
+      <h3>Rules checked over the paper</h3>
+      <p className="muted small">
+        Every bullet line of the style file, and two plain checks. A rule mutes itself once its suggestions are mostly dismissed
+        (Paper → Context: rules.mute_after, mute_below_percent); set it here to override.
+      </p>
+      <table className="rules">
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className={r.muted ? "muted-rule" : ""}>
+              <td>{r.text}{r.kind === "check" && <span className="muted small"> (plain check)</span>}</td>
+              <td className="muted small">
+                {r.accepted + r.dismissed ? `kept ${r.accepted} of ${r.accepted + r.dismissed}` : "no suggestions yet"}
+              </td>
+              <td>
+                <select
+                  value={r.muted_by_hand === null ? "auto" : r.muted_by_hand ? "true" : "false"}
+                  onChange={(e) => set(r, e.target.value as "true" | "false" | "auto")}
+                >
+                  <option value="auto">{r.muted ? "muted (by its record)" : "on (by its record)"}</option>
+                  <option value="false">always on</option>
+                  <option value="true">muted</option>
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -165,6 +209,46 @@ const FIELDS: { group: string; title: string; help: string; keys: { key: string;
   { group: "regions", title: "Around a rewritten region", help: "text before and after a section or region being rewritten", keys: [{ key: "context_chars", label: "", unit: "characters each side" }] },
   { group: "decisions", title: "Recent decisions", help: "accepted or rejected edits the model sees", keys: [{ key: "count", label: "", unit: "edits" }] },
   { group: "inbox", title: "Inbox material", help: "longer material is condensed first", keys: [{ key: "material_chars", label: "whole up to", unit: "characters" }] },
+  {
+    group: "repeats",
+    title: "Repeated changes",
+    help: "after an accepted edit, the same change elsewhere",
+    keys: [
+      { key: "enabled", label: "on" },
+      { key: "check_with_model", label: "checked by a model" },
+      { key: "model", label: "model" },
+      { key: "max", label: "at most", unit: "per edit" },
+    ],
+  },
+  {
+    group: "rules",
+    title: "House style over the paper",
+    help: "rules and plain checks on sections that changed; a rule mutes itself when mostly dismissed",
+    keys: [
+      { key: "auto", label: "after each compile" },
+      { key: "model", label: "model" },
+      { key: "max_per_section", label: "at most", unit: "per section" },
+      { key: "sentence_words", label: "long sentence over", unit: "words (0: off)" },
+      { key: "echoes", label: "word echoes" },
+      { key: "mute_after", label: "mute after", unit: "dismissals" },
+      { key: "mute_below_percent", label: "if kept under", unit: "%" },
+    ],
+  },
+  {
+    group: "sweep",
+    title: "Look over recent changes",
+    help: "follow-ups elsewhere and house-style rules learned from your edits",
+    keys: [
+      { key: "auto", label: "by itself every" },
+      { key: "every", label: "", unit: "accepted edits" },
+      { key: "follow_ups", label: "follow-ups" },
+      { key: "rules", label: "rules" },
+      { key: "model", label: "model" },
+      { key: "max_follow_ups", label: "at most", unit: "follow-ups" },
+      { key: "max_rules", label: "", unit: "rules" },
+      { key: "max_chars", label: "source up to", unit: "characters" },
+    ],
+  },
 ];
 
 function ContextSettings({ project, onEditFile }: { project: string; onEditFile: (f: string) => void }) {
@@ -223,7 +307,7 @@ function ContextSettings({ project, onEditFile }: { project: string; onEditFile:
                       <label key={key} className={off ? "muted" : ""}>
                         {label}{" "}
                         <select value={String(v)} disabled={off} onChange={(e) => set(f.group, key, e.target.value)}>
-                          <option value="">{key === "edits" ? "the router's default" : "the router's choice"}</option>
+                          <option value="">{key === "edits" ? "the router's default" : f.group === "summaries" || f.group === "repeats" ? "the router's choice (fast)" : "the paper's edit model"}</option>
                           {view.aliases.map((a) => <option key={a} value={a}>{a}</option>)}
                         </select>
                       </label>

@@ -20,6 +20,7 @@ from . import ctxconfig, inbox
 from . import proposals as props
 from . import regions as rg
 from . import repeats as rp
+from . import rules as rl
 from . import summaries as sm
 from . import sweep as sw
 from .llm import LLMError, MockLLM, RouterLLM
@@ -165,12 +166,51 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         if sm.needs_refresh(p):
             sm.refresh_later(p, summarizer(p))
 
+    def rules_model(p: Any) -> tuple[Any, str]:
+        """rules.model, else the paper's edit model, else the default; none for the mock."""
+        if isinstance(model, MockLLM):
+            return None, ""
+        cfg = ctxconfig.load(p)
+        for a in (cfg["rules"]["model"], cfg["model"]["edits"]):
+            if a and a in getattr(model, "aliases", []):
+                return model.completer(a), a
+        return model.completer(None), getattr(model, "default", "")
+
     @app.post("/projects/{name}/compile", dependencies=[Depends(auth)])
     def compile_(name: str) -> dict[str, Any]:
         p = project(name)
         out = tex.compile_project(p)
         refresh_summaries(p)
-        return out
+        # automatic only with a real router (or the mock, which runs the plain checks alone)
+        if isinstance(model, (RouterLLM, MockLLM)) and ctxconfig.load(p)["rules"]["auto"] and rl.pending_parts(p):
+            rl.check_later(p, *rules_model(p))  # house style on the sections that changed
+        return {**out, "suggesting": rl.running(p)}
+
+    @app.get("/projects/{name}/rules", dependencies=[Depends(auth)])
+    def rules_overview(name: str) -> dict[str, Any]:
+        p = project(name)
+        return {
+            "rules": rl.overview(p),
+            "changed": [x.label for x in rl.pending_parts(p)],
+            "running": rl.running(p),
+            "last": rl.last(p),
+        }
+
+    @app.post("/projects/{name}/rules/check", dependencies=[Depends(auth)])
+    def rules_check(name: str, wait: bool = False, everything: bool = False) -> dict[str, Any]:
+        p = project(name)
+        complete, alias = rules_model(p)
+        if wait:
+            return rl.check(p, complete, alias, only_changed=not everything)
+        rl.check_later(p, complete, alias, only_changed=not everything)
+        return {"running": True}
+
+    @app.post("/projects/{name}/rules/{rid}/mute", dependencies=[Depends(auth)])
+    def rules_mute(name: str, rid: str, muted: str = "true") -> list[dict[str, Any]]:
+        """muted=true, false, or auto (follow the rule's record)."""
+        p = project(name)
+        rl.set_muted(p, rid, None if muted == "auto" else muted == "true")
+        return rl.overview(p)
 
     @app.get("/projects/{name}/context-config", dependencies=[Depends(auth)])
     def context_config(name: str) -> dict[str, Any]:
@@ -225,7 +265,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     @app.get("/projects/{name}/suggestions", dependencies=[Depends(auth)])
     def suggestions(name: str) -> dict[str, Any]:
         p = project(name)
-        return {"running": rp.running(p) or sw.status(p)["running"], "stats": props.stats(p)}
+        return {"running": rp.running(p) or rl.running(p) or sw.status(p)["running"], "stats": props.stats(p)}
 
     @app.post("/projects/{name}/groups/{group}/accept", dependencies=[Depends(auth)])
     def accept_group(name: str, group: str) -> dict[str, Any]:

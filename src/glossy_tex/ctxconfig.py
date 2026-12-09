@@ -28,6 +28,15 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "decisions": {"count": 8},
     "inbox": {"material_chars": 360000},
     "repeats": {"enabled": True, "check_with_model": True, "max": 30, "model": ""},
+    "rules": {
+        "auto": True,
+        "model": "",
+        "max_per_section": 6,
+        "sentence_words": 40,
+        "echoes": True,
+        "mute_after": 4,
+        "mute_below_percent": 25,
+    },
     "sweep": {
         "auto": True,
         "every": 10,
@@ -49,6 +58,10 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("decisions", "count"): (0, 50),
     ("inbox", "material_chars"): (1000, 2000000),
     ("repeats", "max"): (1, 200),
+    ("rules", "max_per_section"): (1, 30),
+    ("rules", "sentence_words"): (0, 200),
+    ("rules", "mute_after"): (1, 100),
+    ("rules", "mute_below_percent"): (0, 100),
     ("sweep", "every"): (1, 500),
     ("sweep", "max_follow_ups"): (0, 100),
     ("sweep", "max_rules"): (0, 30),
@@ -96,6 +109,15 @@ repeats:                     # after an accepted edit, the same change elsewhere
   check_with_model: {repeats[check_with_model]}  # one fast model call keeps only places where it reads right
   max: {repeats[max]}                 # suggestions per accepted edit
   model: "{repeats[model]}"              # router alias for the check (empty: fast, else the paper's edit model)
+
+rules:                       # house-style rules (glossy-style.md) and plain checks, on changed sections
+  auto: {rules[auto]}           # after a compile, check the sections that changed
+  model: "{rules[model]}"              # router alias (empty: the paper's edit model)
+  max_per_section: {rules[max_per_section]}
+  sentence_words: {rules[sentence_words]}        # flag longer sentences (0: off)
+  echoes: {rules[echoes]}         # flag a word repeated in a sentence or the next one
+  mute_after: {rules[mute_after]}           # a rule mutes itself after this many dismissals...
+  mute_below_percent: {rules[mute_below_percent]}  # ...if it was kept less often than this
 
 sweep:                       # look over recent changes (Review): follow-ups elsewhere, house-style rules
   auto: {sweep[auto]}           # by itself, every so many accepted edits

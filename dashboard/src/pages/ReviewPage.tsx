@@ -1,6 +1,6 @@
 import { Paper } from "@blueskyproject/finch";
 import { useEffect, useState } from "react";
-import { api, type SweepStatus, type SuggestionState } from "../api";
+import { api, type RulesView, type SweepStatus, type SuggestionState } from "../api";
 import { useNavigate } from "react-router";
 import Diff from "../components/Diff";
 import ParaDiff, { isRegion, regionText } from "../components/ParaDiff";
@@ -38,6 +38,7 @@ export default function ReviewPage() {
         )}
       </div>
       <LookOver project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
+      <StyleCheck project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
       {[...groups].filter(([, g]) => g.n > 1).map(([id, g]) => (
         <div key={id} className="group-bar">
           <span><strong>{g.label}</strong> <span className="muted small">{g.source} · {g.n} places</span></span>
@@ -68,8 +69,15 @@ export default function ReviewPage() {
           {!!p.warnings?.length && <div className="warn small">Check: {p.warnings.join("; ")}</div>}
           {p.note && <div className="note">{p.note}</div>}
           {p.error && <div className="error">{p.error}</div>}
+          {p.kind === "flag" && p.span && <blockquote className="flag-quote">{p.span}</blockquote>}
           {p.diff && (isRegion(p) ? <ParaDiff proposal={p} /> : <Diff text={p.diff} />)}
-          {p.status === "pending" && (
+          {p.status === "pending" && p.kind === "flag" && (
+            <div className="actions">
+              <button className="primary" onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.accept(p.id); }}>Done</button>
+              <button onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.reject(p.id); }}>Dismiss</button>
+            </div>
+          )}
+          {p.status === "pending" && p.kind !== "flag" && (
             <div className="actions">
               <button className="primary" onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.accept(p.id); }}>Accept</button>
               <button onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.reject(p.id); }}>Reject</button>
@@ -143,6 +151,58 @@ function LookOver({ project, onStarted, proposals }: { project: string; onStarte
           {Object.entries(stats).map(([src, v]) => `${src} ${v.accepted} of ${v.accepted + v.dismissed}`).join(" · ")}
         </div>
       )}
+      {err && <div className="error small">{err}</div>}
+    </div>
+  );
+}
+
+// House style over the sections that changed (by itself after a compile, if on)
+function StyleCheck({ project, onStarted, proposals }: { project: string; onStarted: () => void; proposals: number }) {
+  const [v, setV] = useState<RulesView | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => api.rules(project).then(setV, (e: Error) => setErr(e.message));
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, proposals]);
+  useEffect(() => {
+    if (!v?.running) return;
+    const t = setTimeout(load, 2000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v]);
+  if (!v) return null;
+  const on = v.rules.filter((r) => !r.muted).length;
+  const start = async (everything: boolean) => {
+    setErr("");
+    try {
+      await api.checkRules(project, everything);
+      onStarted();
+      setTimeout(load, 300);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  return (
+    <div className="lookover">
+      <div>
+        <strong>House style</strong>{" "}
+        <span className="muted small">
+          {on} of {v.rules.length} rules on;{" "}
+          {v.changed.length ? `changed since the last check: ${v.changed.join(", ")}` : "nothing changed since the last check"}
+        </span>
+      </div>
+      <div className="lookover-row">
+        <button className="primary" disabled={v.running || !v.changed.length} onClick={() => start(false)}>
+          {v.running ? "Checking…" : "Check changed sections"}
+        </button>
+        <button disabled={v.running} onClick={() => start(true)}>Check everything</button>
+        {v.last && !v.running && (
+          <span className="muted small">
+            last check: {v.last.error || `${v.last.fixes} fix${v.last.fixes === 1 ? "" : "es"}, ${v.last.flags} flag${v.last.flags === 1 ? "" : "s"}`}
+          </span>
+        )}
+      </div>
       {err && <div className="error small">{err}</div>}
     </div>
   );
