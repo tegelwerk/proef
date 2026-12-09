@@ -20,6 +20,7 @@ from . import ctxconfig, inbox
 from . import proposals as props
 from . import regions as rg
 from . import summaries as sm
+from . import sweep as sw
 from .llm import LLMError, MockLLM, RouterLLM
 from .llm import load as load_llm
 from .projects import Conflict, Project, ProjectError, ProjectStore
@@ -62,6 +63,12 @@ class InboxItem(BaseModel):
     text: str
     title: str = ""
     origin: str = "pasted"
+
+
+class SweepRequest(BaseModel):
+    follow_ups: bool = True
+    rules: bool = True
+    model: str | None = None
 
 
 class AnnotationBatch(BaseModel):
@@ -183,6 +190,34 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         cfg = ctxconfig.save(p, body.get("config", body))
         refresh_summaries(p)
         return {"config": cfg, "problems": ctxconfig.problems(p)}
+
+    def sweep_model(p: Any, asked: str | None = None) -> tuple[Any, str]:
+        """This request's alias, else sweep.model, else the paper's edit model, else the default."""
+        aliases = getattr(model, "aliases", [])
+        cfg = ctxconfig.load(p)
+        for a in (asked, cfg["sweep"]["model"], cfg["model"]["edits"]):
+            if a and a in aliases:
+                return model.completer(a), a
+        return model.completer(None), getattr(model, "default", "")
+
+    def start_sweep(p: Any, body: SweepRequest | None = None, wait: bool = False) -> dict[str, Any]:
+        cfg = ctxconfig.load(p)["sweep"]
+        b = body or SweepRequest(follow_ups=cfg["follow_ups"], rules=cfg["rules"])
+        complete, alias = sweep_model(p, b.model)
+        paper = ctx.paper_context(p, cache=getattr(model, "caching", False))
+        if wait:
+            return sw.run(p, complete, alias, paper, follow_ups=b.follow_ups, rules=b.rules)
+        sw.run_later(p, complete, alias, paper, follow_ups=b.follow_ups, rules=b.rules)
+        return sw.status(p)
+
+    @app.get("/projects/{name}/sweep", dependencies=[Depends(auth)])
+    def sweep_status(name: str) -> dict[str, Any]:
+        return sw.status(project(name))
+
+    @app.post("/projects/{name}/sweep", dependencies=[Depends(auth)])
+    def sweep_run(name: str, body: SweepRequest, wait: bool = False) -> dict[str, Any]:
+        """Look over recent changes: follow-ups and house-style rules, as proposals in Review."""
+        return start_sweep(project(name), body, wait)
 
     @app.get("/projects/{name}/summaries", dependencies=[Depends(auth)])
     def summaries_state(name: str) -> dict[str, Any]:
@@ -312,6 +347,8 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             p = project(name)
             out = props.accept(p, pid)
             refresh_summaries(p)
+            if sw.due(p):  # every so many accepted edits, look over them
+                start_sweep(p)
             return out
         except KeyError as e:
             raise HTTPException(404, f"no proposal {pid}") from e

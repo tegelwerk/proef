@@ -27,6 +27,16 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "regions": {"context_chars": 800},
     "decisions": {"count": 8},
     "inbox": {"material_chars": 360000},
+    "sweep": {
+        "auto": True,
+        "every": 10,
+        "follow_ups": True,
+        "rules": True,
+        "max_follow_ups": 20,
+        "max_rules": 5,
+        "max_chars": 300000,
+        "model": "",
+    },
 }
 RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("map", "max_chars"): (0, 200000),
@@ -37,6 +47,10 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("regions", "context_chars"): (0, 20000),
     ("decisions", "count"): (0, 50),
     ("inbox", "material_chars"): (1000, 2000000),
+    ("sweep", "every"): (1, 500),
+    ("sweep", "max_follow_ups"): (0, 100),
+    ("sweep", "max_rules"): (0, 30),
+    ("sweep", "max_chars"): (10000, 2000000),
 }
 
 TEMPLATE = """# What the model is told about this paper with each request (GLOSSY TeX).
@@ -74,6 +88,16 @@ decisions:
 
 inbox:
   material_chars: {inbox[material_chars]}  # longer Inbox material is condensed first
+
+sweep:                       # look over recent changes (Review): follow-ups elsewhere, house-style rules
+  auto: {sweep[auto]}           # by itself, every so many accepted edits
+  every: {sweep[every]}
+  follow_ups: {sweep[follow_ups]}
+  rules: {sweep[rules]}
+  max_follow_ups: {sweep[max_follow_ups]}
+  max_rules: {sweep[max_rules]}
+  max_chars: {sweep[max_chars]}     # of the paper's source sent with the changes
+  model: "{sweep[model]}"              # router alias (empty: the paper's edit model)
 """
 
 

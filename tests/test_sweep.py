@@ -1,0 +1,108 @@
+"""Looking over recent changes: follow-ups and house-style rules as proposals."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from glossy_tex import ctxconfig
+from glossy_tex import sweep as sw
+from glossy_tex.projects import ProjectStore
+from glossy_tex.server import Settings, create_app
+
+REPLY = """<follow_up><file>sections/anatomy.tex</file><old>thin cambium</old><new>thin vascular cambium</new><why>vascular cambium in the introduction</why></follow_up>
+<follow_up><file>sections/anatomy.tex</file><old>the</old><new>THE</new><why>ambiguous</why></follow_up>
+<follow_up><file>../outside.tex</file><old>x</old><new>y</new><why>outside</why></follow_up>
+<rule><text>Say "vascular cambium", not "cambium"</text><why>changed in the introduction</why></rule>
+<note>One term changed; one place follows.</note>"""
+
+
+class SweepLLM:
+    def __init__(self, reply: str = REPLY) -> None:
+        self.reply, self.default, self.aliases, self.caching = reply, "m", ["m"], False
+        self.seen: list[list[dict[str, Any]]] = []
+
+    def describe(self) -> dict[str, Any]:
+        return {"mock": True, "default": "m", "aliases": [{"alias": "m", "model": "test"}]}
+
+    def completer(self, alias: str | None = None):
+        def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> str:
+            self.seen.append(messages)
+            return self.reply
+
+        return complete
+
+
+def setup(tmp_path: Path, llm: SweepLLM):
+    c = TestClient(create_app(Settings(projects=str(tmp_path), router=None), llm=llm))  # type: ignore[arg-type]
+    c.post("/projects", json={"name": "paper", "template": "article"})
+    return c, ProjectStore(str(tmp_path)).get("paper")
+
+
+def test_follow_ups_and_rules_become_proposals(tmp_path: Path):
+    llm = SweepLLM()
+    c, p = setup(tmp_path, llm)
+    assert (
+        c.post("/projects/paper/sweep?wait=true", json={}).json()["note"] == "nothing has changed since the last look"
+    )
+    assert llm.seen == []  # no model call without changes
+    # the author types a change (saved, not committed) and a voice edit was rejected
+    main = p.root / "main.tex"
+    main.write_text(main.read_text().replace("Micro-CT gives", "Micro-CT, through the vascular cambium, gives"))
+    props = p.proposals()
+    props["r1"] = {
+        "id": "r1",
+        "created": time.time(),
+        "status": "rejected",
+        "decided": time.time(),
+        "instruction": "use American spelling",
+    }
+    p.save_proposals(props)
+    st = c.get("/projects/paper/sweep").json()
+    assert st["changed_files"] == ["main.tex"] and st["changed_lines"] == 2
+    out = c.post("/projects/paper/sweep?wait=true", json={}).json()
+    assert out["follow_ups"] == 1 and out["rules"] == 1 and out["note"].startswith("One term")
+    assert any("found" in d and "times" in d for d in out["dropped"]) and any("not a file" in d for d in out["dropped"])
+    user = llm.seen[-1][-1]["content"]
+    assert "+Micro-CT, through the vascular cambium" in user and "REJECTED: “use American spelling”" in user
+    assert "=== file: main.tex ===" in user and "=== file: sections/anatomy.tex ===" in user and "refs.bib" in user
+    pending = [r for r in c.get("/projects/paper/proposals").json() if r["status"] == "pending"]
+    kinds = {r["kind"]: r for r in pending}
+    assert set(kinds) == {"follow-up", "style-rule"}
+    for r in pending:
+        assert c.post(f"/projects/paper/proposals/{r['id']}/accept").status_code == 200
+    assert "thin vascular cambium" in (p.root / "sections/anatomy.tex").read_text()
+    style = (p.root / "glossy-style.md").read_text()
+    assert '## Learned from edits\n- Say "vascular cambium", not "cambium".\n' in style
+    msgs = [h["message"] for h in p.history(10)]
+    assert "Save point: changes looked over" in msgs and any(m.startswith("Follow-up:") for m in msgs)
+    # the next look starts after this one: only the accepted follow-up and rule are new
+    st = c.get("/projects/paper/sweep").json()
+    assert st["changed_files"] == ["sections/anatomy.tex"] and st["accepted_since"] == 0
+
+
+def test_rules_already_in_the_style_are_not_proposed_again(tmp_path: Path):
+    llm = SweepLLM("<rule><text>Keep LaTeX commands, citations, labels and cross-references intact</text></rule>")
+    c, p = setup(tmp_path, llm)
+    f = p.root / "main.tex"
+    f.write_text(f.read_text().replace("Micro-CT gives", "Micro-CT now gives"))
+    assert c.post("/projects/paper/sweep?wait=true", json={}).json()["rules"] == 0
+
+
+def test_automatic_look_is_due_after_enough_accepted_edits(tmp_path: Path):
+    p = ProjectStore(str(tmp_path)).create("t", "article")
+    ctxconfig.save(p, {"sweep": {"every": 2}})
+    props = p.proposals()
+    props["a"] = {"id": "a", "status": "accepted", "accepted": time.time(), "instruction": "x"}
+    props["f"] = {"id": "f", "status": "accepted", "accepted": time.time(), "instruction": "y", "kind": "follow-up"}
+    p.save_proposals(props)
+    assert not sw.due(p)  # follow-ups do not count
+    props["b"] = {"id": "b", "status": "accepted", "accepted": time.time(), "instruction": "z"}
+    p.save_proposals(props)
+    assert sw.due(p)
+    ctxconfig.save(p, {"sweep": {"every": 2, "auto": False}})
+    assert not sw.due(p)
+    assert "sweep:" in (p.root / "glossy-context.yaml").read_text()

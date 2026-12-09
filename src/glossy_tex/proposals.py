@@ -360,7 +360,8 @@ def accept(p: Project, pid: str) -> dict[str, Any]:
         "".join(difflib.unified_diff(cur.splitlines(True), new.splitlines(True), f"a/{f}", f"b/{f}"))
         for f, cur, _, new in staged
     )
-    rec["commit"] = p.commit(f"Voice edit: {rec['instruction'][:70]}")
+    swept = rec.get("kind") in ("follow-up", "style-rule")
+    rec["commit"] = p.commit(rec["instruction"][:80] if swept else f"Voice edit: {rec['instruction'][:70]}")
     props[pid] = rec
     p.save_proposals(props)
     return rec
