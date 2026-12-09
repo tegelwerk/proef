@@ -31,7 +31,7 @@ model_list:
       api_key: os.environ/CBORG_API_KEY
   - model_name: lab                                    # Lab-hosted model
     litellm_params:
-      model: litellm_proxy/lbl/cborg-chat:latest
+      model: litellm_proxy/lbl/cborg-coder-ultra       # the best lab-hosted model (no per-token cost)
       api_base: https://api.cborg.lbl.gov
       api_key: os.environ/CBORG_API_KEY
 router_settings:
