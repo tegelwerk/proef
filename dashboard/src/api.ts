@@ -86,7 +86,7 @@ export type SweepStatus = {
   running: boolean;
   last: { time: number; made: number; follow_ups: number; rules: number; note: string; error: string | null; dropped: string[] } | null;
 };
-export type RuleRow = { id: string; text: string; kind: "style" | "check"; accepted: number; dismissed: number; muted: boolean; muted_by_hand: boolean | null };
+export type RuleRow = { id: string; text: string; kind: "style" | "check" | "consistency"; accepted: number; dismissed: number; muted: boolean; muted_by_hand: boolean | null };
 export type RulesView = {
   rules: RuleRow[];
   changed: string[];
@@ -170,6 +170,12 @@ export const api = {
   rejectGroup: (name: string, g: string) => call<{ dismissed: number }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/reject`),
   suggestions: (name: string) => call<SuggestionState>("GET", `${P(name)}/suggestions`),
   rules: (name: string) => call<RulesView>("GET", `${P(name)}/rules`),
+  consistency: (name: string) =>
+    call<{ running: boolean; last: { flags: number; plain: { flags: number; resolved: number }; dropped: string[]; error: string | null } | null }>(
+      "GET",
+      `${P(name)}/consistency`,
+    ),
+  checkConsistency: (name: string) => call<{ running: boolean }>("POST", `${P(name)}/consistency/check`),
   checkRules: (name: string, everything = false) =>
     call<{ running: boolean }>("POST", `${P(name)}/rules/check${everything ? "?everything=true" : ""}`),
   muteRule: (name: string, id: string, muted: "true" | "false" | "auto") =>

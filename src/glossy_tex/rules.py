@@ -107,7 +107,7 @@ _locks: dict[str, threading.Lock] = {}
 class Rule:
     id: str
     text: str
-    kind: str  # "style" (from glossy-style.md) or "check" (plain, no model)
+    kind: str  # "style" (from glossy-style.md), "check" (plain, no model) or "consistency"
 
 
 @dataclass
@@ -192,9 +192,13 @@ def set_muted(p: Project, rid: str, value: bool | None) -> None:
 
 def overview(p: Project) -> list[dict[str, Any]]:
     """Every rule with its counts and whether it is muted (by hand or by its record)."""
+    from . import consistency
+
     s = load_stats(p)
     rows = []
-    for r in [Rule(k, v, "check") for k, v in CHECKS.items()] + style_rules(p):
+    checks = [Rule(k, v, "check") for k, v in CHECKS.items()]
+    checks += [Rule(k, v, "consistency") for k, v in consistency.CHECKS.items()]
+    for r in checks + style_rules(p):
         st = s.get(r.id, {})
         rows.append(
             {

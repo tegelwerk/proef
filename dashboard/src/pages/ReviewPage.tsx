@@ -7,7 +7,7 @@ import ParaDiff, { isRegion, regionText } from "../components/ParaDiff";
 import { useEditor } from "../state";
 import { usageText } from "../usage";
 
-const SHOW = ["pending", "note", "error", "failed", "accepted", "rejected"] as const;
+const SHOW = ["pending", "note", "error", "failed", "accepted", "rejected", "resolved"] as const;
 
 export default function ReviewPage() {
   const ed = useEditor();
@@ -39,6 +39,7 @@ export default function ReviewPage() {
       </div>
       <LookOver project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
       <StyleCheck project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
+      <Consistency project={ed.project.name} onStarted={() => ed.watchSuggestions()} />
       {[...groups].filter(([, g]) => g.n > 1).map(([id, g]) => (
         <div key={id} className="group-bar">
           <span><strong>{g.label}</strong> <span className="muted small">{g.source} · {g.n} places</span></span>
@@ -200,6 +201,59 @@ function StyleCheck({ project, onStarted, proposals }: { project: string; onStar
         {v.last && !v.running && (
           <span className="muted small">
             last check: {v.last.error || `${v.last.fixes} fix${v.last.fixes === 1 ? "" : "es"}, ${v.last.flags} flag${v.last.flags === 1 ? "" : "s"}`}
+          </span>
+        )}
+      </div>
+      {err && <div className="error small">{err}</div>}
+    </div>
+  );
+}
+
+// Consistency across the paper: plain checks run after every compile; numbers and
+// claims need the model and the whole source, so they run on request
+function Consistency({ project, onStarted }: { project: string; onStarted: () => void }) {
+  const [v, setV] = useState<Awaited<ReturnType<typeof api.consistency>> | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => api.consistency(project).then(setV, (e: Error) => setErr(e.message));
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project]);
+  useEffect(() => {
+    if (!v?.running) return;
+    const t = setTimeout(load, 2000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v]);
+  if (!v) return null;
+  const last = v.last;
+  return (
+    <div className="lookover">
+      <div>
+        <strong>Consistency</strong>{" "}
+        <span className="muted small">
+          figures never referenced, missing labels and acronyms after every compile; numbers and claims on request
+        </span>
+      </div>
+      <div className="lookover-row">
+        <button
+          className="primary"
+          disabled={v.running}
+          onClick={async () => {
+            setErr("");
+            try {
+              setV({ ...v, running: (await api.checkConsistency(project)).running });
+              onStarted();
+            } catch (e) {
+              setErr((e as Error).message);
+            }
+          }}
+        >
+          {v.running ? "Reading the paper…" : "Check numbers and claims"}
+        </button>
+        {last && !v.running && (
+          <span className="muted small">
+            last check: {last.error || `${last.flags} flag${last.flags === 1 ? "" : "s"} from the model, ${last.plain.flags} plain, ${last.plain.resolved} resolved`}
           </span>
         )}
       </div>

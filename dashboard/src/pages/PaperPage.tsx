@@ -82,7 +82,11 @@ function RuleList({ project }: { project: string }) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.id} className={r.muted ? "muted-rule" : ""}>
-              <td>{r.text}{r.kind === "check" && <span className="muted small"> (plain check)</span>}</td>
+              <td>
+                {r.text}
+                {r.kind === "check" && <span className="muted small"> (plain check)</span>}
+                {r.kind === "consistency" && <span className="muted small"> (consistency)</span>}
+              </td>
               <td className="muted small">
                 {r.accepted + r.dismissed ? `kept ${r.accepted} of ${r.accepted + r.dismissed}` : "no suggestions yet"}
               </td>
@@ -232,6 +236,17 @@ const FIELDS: { group: string; title: string; help: string; keys: { key: string;
       { key: "echoes", label: "word echoes" },
       { key: "mute_after", label: "mute after", unit: "dismissals" },
       { key: "mute_below_percent", label: "if kept under", unit: "%" },
+    ],
+  },
+  {
+    group: "consistency",
+    title: "Consistency",
+    help: "plain checks after each compile; numbers and claims on request (Review)",
+    keys: [
+      { key: "plain", label: "after each compile" },
+      { key: "model", label: "model" },
+      { key: "max_flags", label: "at most", unit: "flags" },
+      { key: "max_chars", label: "source up to", unit: "characters" },
     ],
   },
   {

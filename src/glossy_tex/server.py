@@ -7,7 +7,9 @@ A bearer token is required when one is configured (GLOSSY_TEX_TOKEN).
 
 from __future__ import annotations
 
+import json
 import os
+import threading
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -15,6 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import compile as tex
+from . import consistency as cs
 from . import context as ctx
 from . import ctxconfig, inbox
 from . import proposals as props
@@ -181,10 +184,53 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         p = project(name)
         out = tex.compile_project(p)
         refresh_summaries(p)
+        if ctxconfig.load(p)["consistency"]["plain"]:
+            out["consistency"] = cs.run_plain(p)  # cheap: no model
         # automatic only with a real router (or the mock, which runs the plain checks alone)
         if isinstance(model, (RouterLLM, MockLLM)) and ctxconfig.load(p)["rules"]["auto"] and rl.pending_parts(p):
             rl.check_later(p, *rules_model(p))  # house style on the sections that changed
-        return {**out, "suggesting": rl.running(p)}
+        return {**out, "suggesting": rl.running(p) or bool(out.get("consistency", {}).get("flags"))}
+
+    _consistency_running: dict[str, bool] = {}
+
+    def consistency_model(p: Any) -> tuple[Any, str]:
+        if isinstance(model, MockLLM):
+            return None, ""
+        cfg = ctxconfig.load(p)
+        for a in (cfg["consistency"]["model"], cfg["model"]["edits"]):
+            if a and a in getattr(model, "aliases", []):
+                return model.completer(a), a
+        return model.completer(None), getattr(model, "default", "")
+
+    def _last_consistency(p: Any) -> Any:
+        f = p.root / ".glossy-tex" / "consistency-last.json"
+        return json.loads(f.read_text()) if f.exists() else None
+
+    def _run_consistency(p: Any) -> dict[str, Any]:
+        _consistency_running[p.name] = True
+        try:
+            out = {"plain": cs.run_plain(p), **cs.run_model(p, *consistency_model(p))}
+            (p.root / ".glossy-tex" / "consistency-last.json").write_text(json.dumps(out))
+            return out
+        finally:
+            _consistency_running[p.name] = False
+
+    @app.get("/projects/{name}/consistency", dependencies=[Depends(auth)])
+    def consistency_state(name: str) -> dict[str, Any]:
+        p = project(name)
+        return {"running": _consistency_running.get(p.name, False), "last": _last_consistency(p)}
+
+    @app.post("/projects/{name}/consistency/check", dependencies=[Depends(auth)])
+    def consistency_check(name: str, wait: bool = False) -> dict[str, Any]:
+        """Numbers and claims with the model, plus the plain checks."""
+        p = project(name)
+        if _consistency_running.get(p.name):
+            return {"running": True}
+        if wait:
+            return _run_consistency(p)
+        _consistency_running[p.name] = True
+        threading.Thread(target=_run_consistency, args=(p,), daemon=True).start()
+        return {"running": True}
 
     @app.get("/projects/{name}/rules", dependencies=[Depends(auth)])
     def rules_overview(name: str) -> dict[str, Any]:
@@ -265,7 +311,8 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     @app.get("/projects/{name}/suggestions", dependencies=[Depends(auth)])
     def suggestions(name: str) -> dict[str, Any]:
         p = project(name)
-        return {"running": rp.running(p) or rl.running(p) or sw.status(p)["running"], "stats": props.stats(p)}
+        busy = rp.running(p) or rl.running(p) or sw.status(p)["running"] or _consistency_running.get(p.name, False)
+        return {"running": busy, "stats": props.stats(p)}
 
     @app.post("/projects/{name}/groups/{group}/accept", dependencies=[Depends(auth)])
     def accept_group(name: str, group: str) -> dict[str, Any]:

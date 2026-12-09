@@ -37,6 +37,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "mute_after": 4,
         "mute_below_percent": 25,
     },
+    "consistency": {"plain": True, "model": "", "max_flags": 10, "max_chars": 300000},
     "sweep": {
         "auto": True,
         "every": 10,
@@ -62,6 +63,8 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("rules", "sentence_words"): (0, 200),
     ("rules", "mute_after"): (1, 100),
     ("rules", "mute_below_percent"): (0, 100),
+    ("consistency", "max_flags"): (1, 50),
+    ("consistency", "max_chars"): (10000, 2000000),
     ("sweep", "every"): (1, 500),
     ("sweep", "max_follow_ups"): (0, 100),
     ("sweep", "max_rules"): (0, 30),
@@ -118,6 +121,12 @@ rules:                       # house-style rules (glossy-style.md) and plain che
   echoes: {rules[echoes]}         # flag a word repeated in a sentence or the next one
   mute_after: {rules[mute_after]}           # a rule mutes itself after this many dismissals...
   mute_below_percent: {rules[mute_below_percent]}  # ...if it was kept less often than this
+
+consistency:                 # across the paper
+  plain: {consistency[plain]}          # after each compile: figures never referenced, missing labels, acronyms
+  model: "{consistency[model]}"              # numbers and claims, on request (empty: the paper's edit model)
+  max_flags: {consistency[max_flags]}
+  max_chars: {consistency[max_chars]}     # of the paper's source sent
 
 sweep:                       # look over recent changes (Review): follow-ups elsewhere, house-style rules
   auto: {sweep[auto]}           # by itself, every so many accepted edits
