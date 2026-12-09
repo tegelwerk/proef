@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import compile as tex
+from . import compile_fixes as cf
 from . import consistency as cs
 from . import context as ctx
 from . import ctxconfig, inbox
@@ -72,6 +73,11 @@ class InboxItem(BaseModel):
 
 class PdfPlaces(BaseModel):
     points: list[dict[str, Any]]  # {id, path, line}
+
+
+class FixRequest(BaseModel):
+    problems: list[dict[str, Any]]  # as the compile reports them
+    model: str | None = None
 
 
 class SweepRequest(BaseModel):
@@ -188,6 +194,8 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         p = project(name)
         out = tex.compile_project(p)
         refresh_summaries(p)
+        if "errors" in out:  # fixes for problems that are gone are resolved
+            out["fixes_resolved"] = cf.stale(p, out["errors"] + out.get("warnings", []))
         if ctxconfig.load(p)["consistency"]["plain"]:
             out["consistency"] = cs.run_plain(p)  # cheap: no model
         # automatic only with a real router (or the mock, which runs the plain checks alone)
@@ -337,6 +345,20 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     @app.get("/projects/{name}/sweep", dependencies=[Depends(auth)])
     def sweep_status(name: str) -> dict[str, Any]:
         return sw.status(project(name))
+
+    @app.post("/projects/{name}/compile-fixes", dependencies=[Depends(auth)])
+    def compile_fixes(name: str, body: FixRequest) -> dict[str, Any]:
+        """A fix (or a note) for each compile problem the author picked."""
+        p = project(name)
+        paper_alias = ctxconfig.load(p)["model"]["edits"]
+        alias = body.model or (paper_alias if paper_alias in getattr(model, "aliases", []) else None)
+        try:
+            complete = model.completer(alias)
+        except LLMError as e:
+            raise HTTPException(400, str(e)) from e
+        paper = ctx.paper_context(p, cache=getattr(model, "caching", False))
+        made = cf.propose(p, body.problems[:30], complete, alias or model.default, paper)
+        return {"proposals": made}
 
     @app.post("/projects/{name}/sweep/learn-again", dependencies=[Depends(auth)])
     def sweep_learn_again(name: str) -> dict[str, Any]:

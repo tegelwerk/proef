@@ -139,6 +139,10 @@ For these, the model writes only the new text of the region; the editor knows th
 
 After the model replies, the editor checks what a rewrite lost or invented: dropped `\label`, `\cite` and `\ref`, fewer formulas, and citation keys that are not in your bibliography. These show as **Check:** lines on the proposal. Region proposals are shown paragraph by paragraph, before and after side by side, with unchanged paragraphs folded. Accept is all-or-nothing and one commit, as for any edit.
 
+## Fixing compile problems
+
+On Write, the **Compile** tab under the editor lists the last compile's errors and warnings (undefined citations and references, overfull and underfull boxes included), each with its file and line; TeX names no file for a warning, so it is read off the files the log shows TeX opening and closing. Tick the ones to fix (errors are ticked to begin with) and **Fix selected**: each becomes one model call with the message, the log around it and the source around its line, and comes back as an exact edit in the same tab, to step through with Tab and Esc like any other. An undefined citation or reference is placed where the key is used, with the closest existing keys offered, so a typo becomes a one-word fix; a fix outside your sources (a package to install, an entry for the bibliography) comes back as a note. Accepted fixes recompile (with auto-compile on), and fixes for problems that are gone are marked resolved. A compile with errors brings the tab forward unless your remarks are waiting. Review → **Compile fixes** lists them all.
+
 ## Suggestions: what else should change
 
 Suggestions are proposals nobody asked for: the same object as an edit (a place, literal replacements, a check on accept that they still apply), plus where they come from, a confidence and the reason. They have their own lane, apart from your spoken remarks: on Write the panel under the editor has two tabs, **Your remarks** and **Suggestions**, and a new spoken edit always brings its tab forward; Review has the same two tabs.

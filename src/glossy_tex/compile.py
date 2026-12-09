@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (log patterns read better unbroken)
 """Compile a project with the local TeX installation, and SyncTeX both ways.
 
 latexmk runs pdflatex and BibTeX (or biber) as often as needed. Shell escape
@@ -43,23 +44,106 @@ def _commands(p: Project) -> list[list[str]]:
     return cmds + [tex, tex]
 
 
+BOX = re.compile(
+    r"^(?P<kind>Overfull|Underfull) \\[hv]box (?P<what>\([^)]*\))?.*? (?:at lines? (?P<line>\d+)(?:--(?P<end>\d+))?|has occurred while \\output is active)"
+)
+KEY = re.compile(r"(?P<what>Citation|Reference) [`'‘](?P<key>[^'’]+)['’]")
+_OPEN_CLOSE = re.compile(r"\((?P<path>[^\s()]*)|\)")
+
+
+def _problem_id(*parts: Any) -> str:
+    import hashlib
+
+    return hashlib.sha1("|".join(str(x) for x in parts).encode()).hexdigest()[:10]
+
+
 def parse_log(log: str, root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Errors (with file and line, from -file-line-error) and warnings. TeX names no file
+    for a warning, so the file is the innermost project .tex file open at that point of
+    the log (TeX writes "(./file.tex" when it opens a file and ")" when it closes it).
+    Each problem has an id, a kind and, for undefined citations and references, the key."""
     errors, warnings = [], []
     lines = log.splitlines()
+    stack: list[str] = []
+
+    def rel_of(f: str) -> str:
+        rel = f[2:] if f.startswith("./") else f
+        with contextlib.suppress(ValueError):
+            rel = str(Path(f).resolve().relative_to(root.resolve())) if Path(f).is_absolute() else rel
+        return rel
+
+    def current() -> str | None:
+        for f in reversed(stack):
+            if f.endswith(".tex") and (root / rel_of(f)).is_file():
+                return rel_of(f)
+        return None
+
     for k, ln in enumerate(lines):
         m = FILE_LINE.match(ln)
         if m:
-            f = m.group("file")
-            rel = f[2:] if f.startswith("./") else f
-            with contextlib.suppress(ValueError):
-                rel = str(Path(f).resolve().relative_to(root.resolve())) if Path(f).is_absolute() else rel
-            # the next line or two often carry the context ("l.12 \foo")
+            rel = rel_of(m.group("file"))
+            # the next lines carry the context ("l.12 \foo" and the rest of the message)
             ctx = " ".join(x.strip() for x in lines[k + 1 : k + 3] if x.strip().startswith("l."))
-            errors.append({"file": rel, "line": int(m.group("line")), "message": m.group("msg"), "context": ctx})
+            more_lines = []
+            for x in lines[k + 1 : k + 8]:
+                if not x.strip():
+                    break
+                more_lines.append(x.rstrip())
+            more = "\n".join(more_lines)
+            errors.append(
+                {
+                    "id": _problem_id("e", rel, m.group("line"), m.group("msg")),
+                    "kind": "error",
+                    "file": rel,
+                    "line": int(m.group("line")),
+                    "message": m.group("msg"),
+                    "context": ctx,
+                    "log": more,
+                }  # fmt: skip
+            )
             continue
         w = WARNING.match(ln.strip())
         if w:
-            warnings.append({"message": w.group("msg"), "line": int(w.group("line")) if w.group("line") else None})
+            msg = w.group("msg")
+            # a warning's text can run on to the next line
+            if not w.group("line") and k + 1 < len(lines) and "input line" in lines[k + 1]:
+                msg = (msg + " " + lines[k + 1].strip()).rstrip(".")
+                w2 = re.search(r"input line (\d+)", lines[k + 1])
+                line = int(w2.group(1)) if w2 else None
+            else:
+                line = int(w.group("line")) if w.group("line") else None
+            msg = re.sub(r"\s*on input line \d+\.?$", "", msg)
+            row = {
+                "id": _problem_id("w", current(), line, msg),
+                "kind": "warning",
+                "file": current(),
+                "line": line,
+                "message": msg,
+            }
+            km = KEY.search(msg)
+            if km:
+                row.update({"key": km.group("key"), "key_kind": km.group("what").lower()})
+            warnings.append(row)
+        b = BOX.match(ln.strip())
+        if b and b.group("line"):
+            msg = f"{b.group('kind')} box {b.group('what') or ''}".strip()
+            line = int(b.group("line"))
+            warnings.append(
+                {
+                    "id": _problem_id("b", current(), line, msg),
+                    "kind": "box",
+                    "file": current(),
+                    "line": line,
+                    "line_end": int(b.group("end") or line),
+                    "message": msg,
+                }  # fmt: skip
+            )
+        for t in _OPEN_CLOSE.finditer(ln):
+            if t.group(0) == ")":
+                if stack:
+                    stack.pop()
+            else:
+                stack.append(t.group("path"))
     return errors, warnings
 
 

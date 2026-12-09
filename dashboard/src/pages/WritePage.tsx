@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, type InboxItem, type OutlineRow, type PdfBox, type Proposal } from "../api";
 import { buildAnnotations, type PressContext } from "../annotate";
-import ActionPanel, { isSuggestion, type ActionPanelHandle, type Lane } from "../components/ActionPanel";
+import ActionPanel, { laneOf, type ActionPanelHandle, type Lane } from "../components/ActionPanel";
+import CompileProblems from "../components/CompileProblems";
 import type { InlineSuggestion } from "../components/SourceEditor";
 import type { PdfMarker } from "../components/PdfPane";
 import Inbox from "../components/Inbox";
@@ -49,8 +50,15 @@ export default function WritePage() {
   const [places, setPlaces] = useState<Record<string, PdfBox | null>>({});
   // spoken remarks and suggestions are separate lanes; a new spoken edit brings its lane forward
   const [lane, setLane] = useState<Lane>("remarks");
-  const openRemarks = ed.proposals.filter((p) => (p.status === "pending" || p.status === "note") && !isSuggestion(p));
-  const openSuggestions = ed.proposals.filter((p) => p.status === "pending" && isSuggestion(p));
+  const openRemarks = ed.proposals.filter((p) => (p.status === "pending" || p.status === "note") && laneOf(p) === "remarks");
+  const openSuggestions = ed.proposals.filter((p) => p.status === "pending" && laneOf(p) === "suggestions");
+  const problemCount = (ed.lastCompile?.errors?.length || 0) + (ed.lastCompile?.warnings?.length || 0);
+  const errorCount = ed.lastCompile?.errors?.length || 0;
+  // a compile with errors brings the Compile lane forward, unless remarks are waiting
+  useEffect(() => {
+    if (ed.lastCompile && !ed.lastCompile.ok && errorCount && !openRemarks.length) setLane("compile");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ed.lastCompile]);
   const remarkCount = useRef(openRemarks.length);
   useEffect(() => {
     if (openRemarks.length > remarkCount.current) setLane("remarks");
@@ -388,7 +396,12 @@ export default function WritePage() {
             <button role="tab" aria-selected={lane === "suggestions"} className={lane === "suggestions" ? "active" : ""} onClick={() => setLane("suggestions")}>
               Suggestions{openSuggestions.length ? ` (${openSuggestions.length})` : ""}
             </button>
+            <button role="tab" aria-selected={lane === "compile"} className={`${lane === "compile" ? "active" : ""} ${errorCount ? "bad" : ""}`} onClick={() => setLane("compile")}>
+              Compile{problemCount ? ` (${errorCount ? `${errorCount} error${errorCount === 1 ? "" : "s"}, ` : ""}${problemCount - errorCount} warning${problemCount - errorCount === 1 ? "" : "s"})` : ""}
+            </button>
           </div>
+          <div className={lane === "compile" ? "compile-lane" : "one-lane"}>
+          {lane === "compile" && <CompileProblems onFixed={() => setLane("compile")} />}
         <ActionPanel
           ref={actions}
           lane={lane}
@@ -398,6 +411,7 @@ export default function WritePage() {
             setOpen(q);
           }}
         />
+          </div>
         </div>
         <div className="side-panel">
           <div className="tabs">

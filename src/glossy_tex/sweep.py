@@ -150,7 +150,11 @@ def spoken(r: dict[str, Any]) -> bool:
 
 
 def open_suggestions(p: Project) -> int:
-    return sum(1 for r in p.proposals().values() if r.get("source") and r.get("status") == "pending")
+    return sum(
+        1
+        for r in p.proposals().values()
+        if r.get("source") and r.get("status") == "pending" and r.get("kind") != "compile-fix"
+    )
 
 
 def room(p: Project) -> int:

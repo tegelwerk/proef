@@ -15,8 +15,9 @@ import ParaDiff, { isRegion, regionText } from "./ParaDiff";
 
 const OPEN = new Set(["pending", "note"]);
 const SUGGESTED = new Set(["repeat", "follow-up", "style-rule", "flag"]);
-export const isSuggestion = (p: Proposal) => !!p.source || SUGGESTED.has(p.kind || "");
-export type Lane = "remarks" | "suggestions";
+export const isSuggestion = (p: Proposal) => p.kind !== "compile-fix" && (!!p.source || SUGGESTED.has(p.kind || ""));
+export type Lane = "remarks" | "suggestions" | "compile";
+export const laneOf = (p: Proposal): Lane => (p.kind === "compile-fix" ? "compile" : isSuggestion(p) ? "suggestions" : "remarks");
 
 function order(a: Proposal, b: Proposal): number {
   const sa = isSuggestion(a), sb = isSuggestion(b);
@@ -43,7 +44,7 @@ const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ 
   const [skip, setSkip] = useState(0);
   const [busy, setBusy] = useState(false);
   const queue = useMemo(
-    () => ed.proposals.filter((p) => OPEN.has(p.status) && isSuggestion(p) === (lane === "suggestions")).sort(order),
+    () => ed.proposals.filter((p) => OPEN.has(p.status) && laneOf(p) === lane).sort(order),
     [ed.proposals, lane],
   );
   useEffect(() => setSkip(0), [lane]);
@@ -137,7 +138,13 @@ const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ 
     const failed = ed.proposals.filter((p) => p.status === "failed" || p.status === "error").length;
     return (
       <div className="action-panel empty-queue">
-        <span className="muted">{lane === "remarks" ? "Nothing to decide. Select or point, hold the talk key and say what should change." : "No suggestions open."}</span>
+        <span className="muted">
+          {lane === "remarks"
+            ? "Nothing to decide. Select or point, hold the talk key and say what should change."
+            : lane === "compile"
+              ? "No fixes open. Tick problems on the left and ask for fixes."
+              : "No suggestions open."}
+        </span>
         {lane === "remarks" && failed > 0 && <span className="muted small"> {failed} remark(s) could not be turned into edits; see Review.</span>}
       </div>
     );

@@ -18,6 +18,7 @@ const routes: RouteItem[] = [
     tabs: [
       { path: "remarks", label: "Your remarks", element: <ReviewPage lane="remarks" /> },
       { path: "suggestions", label: "Suggestions", element: <ReviewPage lane="suggestions" /> },
+      { path: "compile", label: "Compile fixes", element: <ReviewPage lane="compile" /> },
     ],
   },
   { path: "/versions", label: "Versions", element: <VersionsPage /> },

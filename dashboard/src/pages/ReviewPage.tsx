@@ -1,7 +1,7 @@
 import { Paper } from "@blueskyproject/finch";
 import { useEffect, useState } from "react";
 import { api, type RulesView, type SweepStatus, type SuggestionState } from "../api";
-import { isSuggestion, type Lane } from "../components/ActionPanel";
+import { laneOf, type Lane } from "../components/ActionPanel";
 import { useNavigate } from "react-router";
 import Diff from "../components/Diff";
 import ParaDiff, { isRegion, regionText } from "../components/ParaDiff";
@@ -16,7 +16,7 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
   const [filter, setFilter] = useState<"open" | "all">("open");
   const [touched, setTouched] = useState<Set<string>>(new Set()); // decided here: stay in view
   if (!ed.project) return <div className="empty">No project open.</div>;
-  const mine = ed.proposals.filter((p) => isSuggestion(p) === (lane === "suggestions"));
+  const mine = ed.proposals.filter((p) => laneOf(p) === lane);
   const rows = mine
     .filter((p) => filter === "all" || touched.has(p.id) || ["pending", "note", "error", "failed"].includes(p.status))
     .sort((a, b) => SHOW.indexOf(a.status) - SHOW.indexOf(b.status) || b.created - a.created);
@@ -30,7 +30,7 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
   }
 
   return (
-    <Paper size="full" title={lane === "remarks" ? `Your remarks — ${ed.project.name}` : `Suggestions — ${ed.project.name}`}>
+    <Paper size="full" title={`${lane === "remarks" ? "Your remarks" : lane === "compile" ? "Compile fixes" : "Suggestions"} — ${ed.project.name}`}>
       <div className="review-bar">
         <label><input type="radio" checked={filter === "open"} onChange={() => setFilter("open")} /> open</label>
         <label><input type="radio" checked={filter === "all"} onChange={() => setFilter("all")} /> all</label>
@@ -55,7 +55,11 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
       ))}
       {!rows.length && (
         <div className="muted">
-          {lane === "remarks" ? "Nothing to review. Talk while selecting text on the Write page." : "No suggestions open."}
+          {lane === "remarks"
+            ? "Nothing to review. Talk while selecting text on the Write page."
+            : lane === "compile"
+              ? "No compile fixes. On Write, the Compile tab lists the problems of the last compile to pick from."
+              : "No suggestions open."}
         </div>
       )}
       {rows.map((p) => (

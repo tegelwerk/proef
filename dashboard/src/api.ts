@@ -4,7 +4,18 @@ export type FileEntry = { path: string; kind: "text" | "figure" | "other"; size:
 export type Commit = { id: string; time: string; message: string };
 export type ProjectInfo = { name: string; main: string; files: FileEntry[]; pdf: boolean; history: Commit[] };
 export type ProjectRow = { name: string; main: string; pdf: boolean; modified: number };
-export type LogLine = { file?: string; line: number | null; message: string; context?: string };
+export type LogLine = {
+  id?: string;
+  kind?: "error" | "warning" | "box";
+  file?: string | null;
+  line: number | null;
+  line_end?: number;
+  message: string;
+  context?: string;
+  log?: string;
+  key?: string;
+  key_kind?: "citation" | "reference";
+};
 export type CompileResult = {
   ok: boolean;
   pdf?: boolean;
@@ -27,6 +38,7 @@ export type Proposal = {
   group_label?: string;
   rule_id?: string;
   rule_text?: string;
+  problem_id?: string; // compile fixes: the problem they fix
   suggesting?: boolean; // on an accepted edit: repeats are being looked for
   model: string;
   status: "pending" | "note" | "accepted" | "rejected" | "failed" | "error";
@@ -175,6 +187,8 @@ export const api = {
   rejectGroup: (name: string, g: string) => call<{ dismissed: number }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/reject`),
   suggestions: (name: string) => call<SuggestionState>("GET", `${P(name)}/suggestions`),
   rules: (name: string) => call<RulesView>("GET", `${P(name)}/rules`),
+  compileFixes: (name: string, problems: LogLine[], model?: string) =>
+    call<{ proposals: Proposal[] }>("POST", `${P(name)}/compile-fixes`, { problems, model: model || null }),
   consistency: (name: string) =>
     call<{ running: boolean; last: { flags: number; plain: { flags: number; resolved: number }; dropped: string[]; error: string | null } | null }>(
       "GET",
