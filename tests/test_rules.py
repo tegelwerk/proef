@@ -80,9 +80,12 @@ def test_rules_suggest_fixes_and_flags_on_changed_sections_only(tmp_path: Path):
     assert p.history(1)[0]["id"] == head
     c.post(f"/projects/paper/proposals/{pending['rule']['id']}/accept")
     assert "The petiole links blade and stem." in (p.root / "sections/anatomy.tex").read_text()
-    # only the changed section is checked again; the same flag is not suggested twice
-    out = c.post("/projects/paper/rules/check?wait=true").json()
-    assert out["checked"] == ["section 2 Anatomy"]
+    # accepting a suggestion does not make its section due again: the checks converge
+    assert c.post("/projects/paper/rules/check?wait=true").json()["checked"] == []
+    # the author's own change does
+    f = p.root / "sections/anatomy.tex"
+    f.write_text(f.read_text().replace("thin cambium", "thin vascular cambium"))
+    assert c.post("/projects/paper/rules/check?wait=true").json()["checked"] == ["section 2 Anatomy"]
 
 
 def test_dismissals_teach_and_mute_a_rule(tmp_path: Path):
@@ -123,3 +126,13 @@ def test_background_check_does_not_overwrite_proposals_made_meanwhile(tmp_path: 
     p.merge_proposals([{"id": "voice1", "created": 0, "status": "pending", "instruction": "made meanwhile"}])
     t.join()
     assert "voice1" in p.proposals()
+
+
+def test_checks_pause_while_the_queue_is_full(tmp_path: Path):
+    llm = RuleLLM()
+    c, p = setup(tmp_path, llm)
+    ctxconfig.save(p, {"rules": {"echoes": False, "sentence_words": 0}, "suggestions": {"max_open": 1}})
+    out = c.post("/projects/paper/rules/check?wait=true").json()
+    assert out["fixes"] + out["flags"] == 1 and "paused" in out
+    out = c.post("/projects/paper/rules/check?wait=true").json()
+    assert out["checked"] == [] and "full" in out["paused"]

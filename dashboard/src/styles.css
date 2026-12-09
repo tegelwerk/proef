@@ -200,3 +200,10 @@ table.rules select { padding: 2px 4px; border: 1px solid var(--rule); border-rad
 .pdf-marker.edit { background: #2563eb; }
 .pdf-marker.flag { background: #f59e0b; }
 .pdf-marker.current { transform: scale(1.5); box-shadow: 0 0 0 2px #1d4ed8; }
+
+/* ---- two lanes under the editor: spoken remarks, suggestions ------------------------ */
+.lane-wrap { display: flex; flex-direction: column; min-height: 0; }
+.lane-wrap .action-panel { flex: 1; border-top-left-radius: 0; }
+.lane-tabs { display: flex; gap: 2px; }
+.lane-tabs button { border: 1px solid var(--rule); border-bottom: none; background: #f2f4f7; color: #475467; padding: 3px 12px; font-size: 12px; border-radius: 6px 6px 0 0; cursor: pointer; }
+.lane-tabs button.active { background: white; color: var(--ink); font-weight: 600; }

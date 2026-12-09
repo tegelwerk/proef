@@ -338,6 +338,11 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     def sweep_status(name: str) -> dict[str, Any]:
         return sw.status(project(name))
 
+    @app.post("/projects/{name}/sweep/learn-again", dependencies=[Depends(auth)])
+    def sweep_learn_again(name: str) -> dict[str, Any]:
+        """Start learning house-style rules again after it settled."""
+        return sw.learn_again(project(name))
+
     @app.post("/projects/{name}/sweep", dependencies=[Depends(auth)])
     def sweep_run(name: str, body: SweepRequest, wait: bool = False) -> dict[str, Any]:
         """Look over recent changes: follow-ups and house-style rules, as proposals in Review."""

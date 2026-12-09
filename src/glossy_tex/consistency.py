@@ -294,9 +294,12 @@ def run_model(p: Project, complete: Any, model: str) -> dict[str, Any]:
     }
     run_id = uuid.uuid4().hex[:6]
     made: list[dict[str, Any]] = []
+    from .sweep import room
+
+    space = room(p)
     for kind, quote, other, why in _FLAG.findall(reply)[: int(cfg["max_flags"])]:
         rid = f"consistency:{kind}"
-        if rid not in want:
+        if rid not in want or len(made) >= space:
             continue
         spot = _locate_anywhere(paper, quote)
         if spot is None:

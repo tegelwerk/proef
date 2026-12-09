@@ -97,12 +97,72 @@ def test_automatic_look_is_due_after_enough_accepted_edits(tmp_path: Path):
     ctxconfig.save(p, {"sweep": {"every": 2}})
     props = p.proposals()
     props["a"] = {"id": "a", "status": "accepted", "accepted": time.time(), "instruction": "x"}
-    props["f"] = {"id": "f", "status": "accepted", "accepted": time.time(), "instruction": "y", "kind": "follow-up"}
+    props["f"] = {
+        "id": "f",
+        "status": "accepted",
+        "accepted": time.time(),
+        "instruction": "y",
+        "kind": "follow-up",
+        "source": "look-over",
+    }
     p.save_proposals(props)
-    assert not sw.due(p)  # follow-ups do not count
+    assert not sw.due(p)  # suggestions taken do not count, only spoken edits
     props["b"] = {"id": "b", "status": "accepted", "accepted": time.time(), "instruction": "z"}
     p.save_proposals(props)
     assert sw.due(p)
     ctxconfig.save(p, {"sweep": {"every": 2, "auto": False}})
     assert not sw.due(p)
     assert "sweep:" in (p.root / "glossy-context.yaml").read_text()
+
+
+def test_rule_learning_converges(tmp_path: Path):
+    """Rules like learned or rejected ones are dropped; learning settles after looks
+    whose rules were all rejected, and starts again on request."""
+    reply = (
+        '<rule><text>Say "vascular cambium", not "cambium"</text></rule><rule><text>Use British spelling</text></rule>'
+    )
+    llm = SweepLLM(reply)
+    c, p = setup(tmp_path, llm)
+    ctxconfig.save(p, {"sweep": {"max_rules": 2, "settle_after": 2}})
+    main = p.root / "main.tex"
+
+    def change(k: int) -> dict:
+        main.write_text(main.read_text() + f"\n% change {k}\n" + f"Extra sentence {k}.\n")
+        return c.post("/projects/paper/sweep?wait=true", json={"follow_ups": False}).json()
+
+    out = change(1)
+    assert out["rules"] == 2
+    for r in c.get("/projects/paper/proposals").json():
+        if r["kind"] == "style-rule" and r["status"] == "pending":
+            c.post(f"/projects/paper/proposals/{r['id']}/reject")
+    out = change(2)  # the same two rules come back: dropped as rejected; nothing new to keep
+    assert out["rules"] == 0 and sum("rejected" in d for d in out["dropped"]) == 2
+    assert c.get("/projects/paper/sweep").json()["learning"]["state"] == "learning"
+    change(3)
+    st = c.get("/projects/paper/sweep").json()["learning"]
+    # rounds 2 and 3 started after rounds whose rules were all rejected or none were made
+    out = change(4)
+    st = c.get("/projects/paper/sweep").json()["learning"]
+    assert st["state"] == "settled"
+    assert out["note"] == "nothing to do: rule learning is settled"
+    assert c.post("/projects/paper/sweep/learn-again").json()["state"] == "learning"
+
+
+def test_learning_stops_when_full(tmp_path: Path):
+    llm = SweepLLM("<rule><text>Prefer active voice in methods</text></rule>")
+    c, p = setup(tmp_path, llm)
+    ctxconfig.save(p, {"sweep": {"max_learned": 1}})
+    main = p.root / "main.tex"
+    main.write_text(main.read_text() + "\nMore.\n")
+    (r,) = [
+        x
+        for x in c.post("/projects/paper/sweep?wait=true", json={"follow_ups": False}).json()
+        and c.get("/projects/paper/proposals").json()
+        if x["kind"] == "style-rule"
+    ]
+    c.post(f"/projects/paper/proposals/{r['id']}/accept")
+    assert c.get("/projects/paper/sweep").json()["learning"] == {
+        **c.get("/projects/paper/sweep").json()["learning"],
+        "state": "full",
+        "learned": 1,
+    }

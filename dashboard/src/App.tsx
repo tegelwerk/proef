@@ -12,7 +12,14 @@ import SettingsPage from "./pages/SettingsPage";
 const routes: RouteItem[] = [
   { path: "/", label: "Projects", element: <ProjectsPage /> },
   { path: "/write", label: "Write", element: <WritePage /> },
-  { path: "/review", label: "Review", element: <ReviewPage /> },
+  {
+    path: "/review",
+    label: "Review",
+    tabs: [
+      { path: "remarks", label: "Your remarks", element: <ReviewPage lane="remarks" /> },
+      { path: "suggestions", label: "Suggestions", element: <ReviewPage lane="suggestions" /> },
+    ],
+  },
   { path: "/versions", label: "Versions", element: <VersionsPage /> },
   {
     path: "/paper",

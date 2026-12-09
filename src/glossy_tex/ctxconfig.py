@@ -37,6 +37,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "mute_after": 4,
         "mute_below_percent": 25,
     },
+    "suggestions": {"max_open": 12},
     "consistency": {"plain": True, "model": "", "max_flags": 10, "max_chars": 300000},
     "sweep": {
         "auto": True,
@@ -44,7 +45,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "follow_ups": True,
         "rules": True,
         "max_follow_ups": 20,
-        "max_rules": 5,
+        "max_rules": 2,
+        "max_learned": 10,
+        "settle_after": 2,
         "max_chars": 300000,
         "model": "",
     },
@@ -67,7 +70,10 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("consistency", "max_chars"): (10000, 2000000),
     ("sweep", "every"): (1, 500),
     ("sweep", "max_follow_ups"): (0, 100),
-    ("sweep", "max_rules"): (0, 30),
+    ("sweep", "max_rules"): (0, 10),
+    ("sweep", "max_learned"): (0, 100),
+    ("sweep", "settle_after"): (1, 20),
+    ("suggestions", "max_open"): (1, 500),
     ("sweep", "max_chars"): (10000, 2000000),
 }
 
@@ -107,6 +113,9 @@ decisions:
 inbox:
   material_chars: {inbox[material_chars]}  # longer Inbox material is condensed first
 
+suggestions:
+  max_open: {suggestions[max_open]}            # background checks pause while this many suggestions are open
+
 repeats:                     # after an accepted edit, the same change elsewhere in the paper
   enabled: {repeats[enabled]}
   check_with_model: {repeats[check_with_model]}  # one fast model call keeps only places where it reads right
@@ -134,7 +143,9 @@ sweep:                       # look over recent changes (Review): follow-ups els
   follow_ups: {sweep[follow_ups]}
   rules: {sweep[rules]}
   max_follow_ups: {sweep[max_follow_ups]}
-  max_rules: {sweep[max_rules]}
+  max_rules: {sweep[max_rules]}             # new rules per look
+  max_learned: {sweep[max_learned]}          # learning stops once this many rules are learned
+  settle_after: {sweep[settle_after]}          # ...or after this many looks in a row with no new rule kept
   max_chars: {sweep[max_chars]}     # of the paper's source sent with the changes
   model: "{sweep[model]}"              # router alias (empty: the paper's edit model)
 """

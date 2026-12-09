@@ -79,6 +79,9 @@ export type ContextConfigView = {
   problems: string[];
 };
 export type SweepStatus = {
+  learning?: { state: "learning" | "settled" | "full" | "frozen"; learned: number; max_learned: number; quiet: number; settle_after: number };
+  open_suggestions: number;
+  max_open: number;
   since: number | null;
   accepted_since: number;
   changed_lines: number;
@@ -183,6 +186,7 @@ export const api = {
   muteRule: (name: string, id: string, muted: "true" | "false" | "auto") =>
     call<RuleRow[]>("POST", `${P(name)}/rules/${encodeURIComponent(id)}/mute?muted=${muted}`),
   sweepStatus: (name: string) => call<SweepStatus>("GET", `${P(name)}/sweep`),
+  learnAgain: (name: string) => call<unknown>("POST", `${P(name)}/sweep/learn-again`),
   sweep: (name: string, follow_ups = true, rules = true) => call<SweepStatus>("POST", `${P(name)}/sweep`, { follow_ups, rules }),
   history: (name: string) => call<Commit[]>("GET", `${P(name)}/history`),
   inbox: (name: string) => call<InboxItem[]>("GET", `${P(name)}/inbox`),

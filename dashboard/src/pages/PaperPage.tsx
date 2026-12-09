@@ -214,6 +214,12 @@ const FIELDS: { group: string; title: string; help: string; keys: { key: string;
   { group: "decisions", title: "Recent decisions", help: "accepted or rejected edits the model sees", keys: [{ key: "count", label: "", unit: "edits" }] },
   { group: "inbox", title: "Inbox material", help: "longer material is condensed first", keys: [{ key: "material_chars", label: "whole up to", unit: "characters" }] },
   {
+    group: "suggestions",
+    title: "Suggestion queue",
+    help: "background checks pause while this many suggestions are open",
+    keys: [{ key: "max_open", label: "at most", unit: "open" }],
+  },
+  {
     group: "repeats",
     title: "Repeated changes",
     help: "after an accepted edit, the same change elsewhere",
@@ -260,7 +266,9 @@ const FIELDS: { group: string; title: string; help: string; keys: { key: string;
       { key: "rules", label: "rules" },
       { key: "model", label: "model" },
       { key: "max_follow_ups", label: "at most", unit: "follow-ups" },
-      { key: "max_rules", label: "", unit: "rules" },
+      { key: "max_rules", label: "", unit: "rules per look" },
+      { key: "max_learned", label: "learning stops at", unit: "rules" },
+      { key: "settle_after", label: "or after", unit: "looks with none kept" },
       { key: "max_chars", label: "source up to", unit: "characters" },
     ],
   },

@@ -129,9 +129,7 @@ def status(p: Project) -> dict[str, Any]:
     s = load_state(p)
     t = float(s.get("time") or 0)
     diff = changes(p)
-    accepted = [
-        r for r in decided_since(p, t) if r["status"] == "accepted" and r.get("kind") not in ("follow-up", "style-rule")
-    ]  # noqa: E501
+    accepted = [r for r in decided_since(p, t) if spoken(r)]
     return {
         "since": t or None,
         "accepted_since": len(accepted),
@@ -140,7 +138,93 @@ def status(p: Project) -> dict[str, Any]:
         "running": _running.get(str(p.root), False),
         "last": s.get("last"),
         "config": ctxconfig.load(p)["sweep"],
+        "learning": learning(p),
+        "open_suggestions": open_suggestions(p),
+        "max_open": int(ctxconfig.load(p)["suggestions"]["max_open"]),
     }
+
+
+def spoken(r: dict[str, Any]) -> bool:
+    """An accepted edit the author asked for (not a suggestion they took)."""
+    return r.get("status") == "accepted" and not r.get("source")
+
+
+def open_suggestions(p: Project) -> int:
+    return sum(1 for r in p.proposals().values() if r.get("source") and r.get("status") == "pending")
+
+
+def room(p: Project) -> int:
+    """How many more suggestions the queue takes before background checks pause."""
+    return max(0, int(ctxconfig.load(p)["suggestions"]["max_open"]) - open_suggestions(p))
+
+
+def learned_rules(p: Project) -> list[str]:
+    f = p.root / STYLE_FILE
+    text = f.read_text(errors="replace") if f.exists() else ""
+    if LEARNED not in text:
+        return []
+    tail = text.split(LEARNED, 1)[1].split("\n## ", 1)[0]
+    return [m.group(1).strip() for m in re.finditer(r"^\s*[-*]\s+(.+)$", tail, re.M)]
+
+
+def dismissed_rules(p: Project) -> list[str]:
+    return [
+        r["instruction"].split(":", 1)[1].strip()
+        for r in p.proposals().values()
+        if r.get("kind") == "style-rule" and r.get("status") == "rejected" and ":" in (r.get("instruction") or "")
+    ]
+
+
+def learning(p: Project) -> dict[str, Any]:
+    """Whether rules are still being learned. Learning ends by itself: at max_learned
+    rules, or after settle_after looks in a row whose rules were all left unkept;
+    "learn again" starts it once more. sweep.rules: false freezes it."""
+    cfg = ctxconfig.load(p)["sweep"]
+    st = load_state(p).get("learning", {})
+    n = len(learned_rules(p))
+    quiet = int(st.get("quiet", 0))
+    if not cfg["rules"]:
+        state = "frozen"
+    elif n >= int(cfg["max_learned"]):
+        state = "full"
+    elif quiet >= int(cfg["settle_after"]):
+        state = "settled"
+    else:
+        state = "learning"
+    return {
+        "state": state,
+        "learned": n,
+        "max_learned": int(cfg["max_learned"]),
+        "quiet": quiet,
+        "settle_after": int(cfg["settle_after"]),
+    }
+
+
+def _close_round(p: Project, state: dict[str, Any]) -> None:
+    """Before a look: were the rules the last look proposed kept? None kept is a quiet round."""
+    lr = state.setdefault("learning", {})
+    ids = lr.get("last_ids")
+    if ids is None:
+        return
+    props = p.proposals()
+    decided = [props[i] for i in ids if i in props and props[i]["status"] != "pending"]
+    if not ids or (decided and not any(r["status"] == "accepted" for r in decided)):
+        lr["quiet"] = int(lr.get("quiet", 0)) + 1
+    elif any(r["status"] == "accepted" for r in decided):
+        lr["quiet"] = 0
+    lr["last_ids"] = None
+
+
+def learn_again(p: Project) -> dict[str, Any]:
+    state = load_state(p)
+    state["learning"] = {"quiet": 0, "last_ids": None}
+    _save_state(p, state)
+    return learning(p)
+
+
+def _similar(a: str, others: list[str]) -> bool:
+    a = " ".join(a.lower().split()).rstrip(".")
+    return any(difflib.SequenceMatcher(None, a, " ".join(o.lower().split()).rstrip(".")).ratio() >= 0.7 for o in others)
 
 
 # ---- the request ---------------------------------------------------------------------
@@ -289,7 +373,36 @@ def _run(
         state["last"] = summary
         _save_state(p, state)
         return summary
+    _close_round(p, state)
+    learn = learning(p)
+    if rules and learn["state"] != "learning":
+        rules = False  # learning has ended (settled, full or frozen): follow-ups only
+        summary["note_learning"] = learn["state"]
+    space = room(p)
+    if space == 0:
+        summary["note"] = "paused: the suggestion queue is full; work through it first"
+        state["last"] = summary
+        _save_state(p, state)
+        return summary
+    if not follow_ups and not rules:
+        summary["note"] = f"nothing to do: rule learning is {learn['state']}"
+        state["last"] = summary
+        _save_state(p, state)
+        return summary
     msgs, left = messages(p, diff, decided, paper)
+    have, gone = learned_rules(p), dismissed_rules(p)
+    if rules and (have or gone):
+        msgs[-1]["content"] += (
+            "\n\nRules already learned (do not propose these or anything like them):\n"
+            + "\n".join(f"- {x}" for x in have)
+            + (
+                "\n\nRules the author rejected (never propose these or anything like them):\n"
+                + "\n".join(f"- {x}" for x in gone)
+                if gone
+                else ""
+            )
+            + "\n\nPropose a rule only if several of the changes show it."
+        )
     # the author's own typing since the last commit gets a save point of its own, so the
     # next look starts after it and no other commit carries it under another name
     p.commit("Save point: changes looked over")
@@ -318,7 +431,7 @@ def _run(
     cfg = ctxconfig.load(p)["sweep"]
 
     if follow_ups:
-        for rel, old, new, why in _FU.findall(reply)[: int(cfg["max_follow_ups"])]:
+        for rel, old, new, why in _FU.findall(reply)[: min(int(cfg["max_follow_ups"]), space)]:
             rel = rel.strip()
             old, new = lx._strip_one_newline(old), lx._strip_one_newline(new)
             f = p.root / rel
@@ -340,14 +453,17 @@ def _run(
             summary["follow_ups"] += 1
 
     if rules:
-        found = _RULE.findall(reply)[: int(cfg["max_rules"])]
+        cap = min(int(cfg["max_rules"]), int(cfg["max_learned"]) - len(learned_rules(p)))
+        found = _RULE.findall(reply)[: max(0, cap)]
+        known = learned_rules(p) + dismissed_rules(p) + [r.text for r in _style_bullets(p)]
         if found:
             style = _ensure_learned(p)
-            have = style.lower()
             for text, why in found:
                 text = " ".join(text.split()).strip().rstrip(".") + "."
-                if text.lower().rstrip(".") in have:
+                if _similar(text, known):
+                    summary["dropped"].append(f"rule like one already learned or rejected: {text[:60]!r}")
                     continue
+                known.append(text)
                 edit = {"old": LEARNED, "new": LEARNED + f"- {text}\n"}
                 rec = _place(
                     p,
@@ -364,11 +480,19 @@ def _run(
         made[0]["usage"] = usage
         made[0]["parts"][0]["usage"] = usage
     p.merge_proposals(made)
+    if rules:  # this look's rules: kept or not decides whether learning goes on
+        state.setdefault("learning", {})["last_ids"] = [r["id"] for r in made if r["kind"] == "style-rule"]
     summary["made"] = len(made)
     summary["usage"] = usage
     state.update({"since": _head(p), "time": time.time(), "last": summary})
     _save_state(p, state)
     return summary
+
+
+def _style_bullets(p: Project) -> list[Any]:
+    from .rules import style_rules
+
+    return style_rules(p)
 
 
 def run_later(p: Project, complete: Any, model: str, paper: lx.PaperContext | None, **kw: Any) -> bool:
@@ -390,7 +514,5 @@ def due(p: Project) -> bool:
     if not cfg["auto"] or _running.get(str(p.root)):
         return False
     t = float(load_state(p).get("time") or 0)
-    n = sum(
-        1 for r in decided_since(p, t) if r["status"] == "accepted" and r.get("kind") not in ("follow-up", "style-rule")
-    )
-    return n >= int(cfg["every"])
+    n = sum(1 for r in decided_since(p, t) if spoken(r))
+    return n >= int(cfg["every"]) and room(p) > 0

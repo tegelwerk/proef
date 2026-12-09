@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, type InboxItem, type OutlineRow, type PdfBox, type Proposal } from "../api";
 import { buildAnnotations, type PressContext } from "../annotate";
-import ActionPanel, { type ActionPanelHandle } from "../components/ActionPanel";
+import ActionPanel, { isSuggestion, type ActionPanelHandle, type Lane } from "../components/ActionPanel";
 import type { InlineSuggestion } from "../components/SourceEditor";
 import type { PdfMarker } from "../components/PdfPane";
 import Inbox from "../components/Inbox";
@@ -47,6 +47,15 @@ export default function WritePage() {
   const [current, setCurrent] = useState<Proposal | null>(null);
   const [open, setOpen] = useState<Proposal[]>([]);
   const [places, setPlaces] = useState<Record<string, PdfBox | null>>({});
+  // spoken remarks and suggestions are separate lanes; a new spoken edit brings its lane forward
+  const [lane, setLane] = useState<Lane>("remarks");
+  const openRemarks = ed.proposals.filter((p) => (p.status === "pending" || p.status === "note") && !isSuggestion(p));
+  const openSuggestions = ed.proposals.filter((p) => p.status === "pending" && isSuggestion(p));
+  const remarkCount = useRef(openRemarks.length);
+  useEffect(() => {
+    if (openRemarks.length > remarkCount.current) setLane("remarks");
+    remarkCount.current = openRemarks.length;
+  }, [openRemarks.length]);
   // source only, PDF only, or both side by side; remembered in this browser
   const [view, setViewState] = useState<View>(() => {
     try {
@@ -371,14 +380,25 @@ export default function WritePage() {
       </div>
       {showLog && <CompileLog onClose={() => setShowLog(false)} />}
       <div className="bottom">
+        <div className="lane-wrap">
+          <div className="lane-tabs" role="tablist">
+            <button role="tab" aria-selected={lane === "remarks"} className={lane === "remarks" ? "active" : ""} onClick={() => setLane("remarks")}>
+              Your remarks{openRemarks.length ? ` (${openRemarks.length})` : ""}
+            </button>
+            <button role="tab" aria-selected={lane === "suggestions"} className={lane === "suggestions" ? "active" : ""} onClick={() => setLane("suggestions")}>
+              Suggestions{openSuggestions.length ? ` (${openSuggestions.length})` : ""}
+            </button>
+          </div>
         <ActionPanel
           ref={actions}
+          lane={lane}
           onGoTo={goToProposal}
           onCurrent={(p, q) => {
             setCurrent(p);
             setOpen(q);
           }}
         />
+        </div>
         <div className="side-panel">
           <div className="tabs">
             <button className={side === "heard" ? "active" : ""} onClick={() => setSide("heard")}>Heard</button>

@@ -385,6 +385,10 @@ def accept(p: Project, pid: str) -> dict[str, Any]:
     props[pid] = rec
     p.save_proposals(props)
     count(p, [rec], "accepted")
+    if rec.get("source"):  # a suggestion's change does not make its section due again
+        from . import rules
+
+        rules.mark_checked(p, [pt["file"] for pt in parts])
     return rec
 
 
@@ -480,6 +484,9 @@ def accept_group(p: Project, group: str) -> dict[str, Any]:
         props[r["id"]] = r
     p.save_proposals(props)
     count(p, done, "accepted")
+    from . import rules
+
+    rules.mark_checked(p, list(texts))
     return {"group": group, "accepted": len(done), "left": len(failed), "commit": commit}
 
 

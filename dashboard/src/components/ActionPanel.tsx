@@ -15,7 +15,8 @@ import ParaDiff, { isRegion, regionText } from "./ParaDiff";
 
 const OPEN = new Set(["pending", "note"]);
 const SUGGESTED = new Set(["repeat", "follow-up", "style-rule", "flag"]);
-const isSuggestion = (p: Proposal) => SUGGESTED.has(p.kind || "");
+export const isSuggestion = (p: Proposal) => !!p.source || SUGGESTED.has(p.kind || "");
+export type Lane = "remarks" | "suggestions";
 
 function order(a: Proposal, b: Proposal): number {
   const sa = isSuggestion(a), sb = isSuggestion(b);
@@ -33,13 +34,19 @@ export type ActionPanelHandle = {
   focus: (id: string) => void;
 };
 
-type Props = { onGoTo: (p: Proposal) => void; onCurrent?: (p: Proposal | null, open: Proposal[]) => void };
+type Props = { lane: Lane; onGoTo: (p: Proposal) => void; onCurrent?: (p: Proposal | null, open: Proposal[]) => void };
 
-const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ onGoTo, onCurrent }, ref) {
+// One lane of the queue: the author's spoken remarks, or the suggestions nobody asked
+// for. The two never mix, so suggestions cannot bury what was asked for.
+const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ lane, onGoTo, onCurrent }, ref) {
   const ed = useEditor();
   const [skip, setSkip] = useState(0);
   const [busy, setBusy] = useState(false);
-  const queue = useMemo(() => ed.proposals.filter((p) => OPEN.has(p.status)).sort(order), [ed.proposals]);
+  const queue = useMemo(
+    () => ed.proposals.filter((p) => OPEN.has(p.status) && isSuggestion(p) === (lane === "suggestions")).sort(order),
+    [ed.proposals, lane],
+  );
+  useEffect(() => setSkip(0), [lane]);
   const current = queue.length ? queue[skip % queue.length] : null;
   const group = current?.group ? queue.filter((p) => p.group === current.group && p.status === "pending") : [];
   const follow = useRef(false); // a key was used: show the next item in the source and PDF
@@ -130,8 +137,8 @@ const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ 
     const failed = ed.proposals.filter((p) => p.status === "failed" || p.status === "error").length;
     return (
       <div className="action-panel empty-queue">
-        <span className="muted">Nothing to decide.</span>
-        {failed > 0 && <span className="muted small"> {failed} remark(s) could not be turned into edits; see Review.</span>}
+        <span className="muted">{lane === "remarks" ? "Nothing to decide. Select or point, hold the talk key and say what should change." : "No suggestions open."}</span>
+        {lane === "remarks" && failed > 0 && <span className="muted small"> {failed} remark(s) could not be turned into edits; see Review.</span>}
       </div>
     );
   }

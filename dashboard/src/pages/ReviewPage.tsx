@@ -1,6 +1,7 @@
 import { Paper } from "@blueskyproject/finch";
 import { useEffect, useState } from "react";
 import { api, type RulesView, type SweepStatus, type SuggestionState } from "../api";
+import { isSuggestion, type Lane } from "../components/ActionPanel";
 import { useNavigate } from "react-router";
 import Diff from "../components/Diff";
 import ParaDiff, { isRegion, regionText } from "../components/ParaDiff";
@@ -9,16 +10,17 @@ import { usageText } from "../usage";
 
 const SHOW = ["pending", "note", "error", "failed", "accepted", "rejected", "resolved"] as const;
 
-export default function ReviewPage() {
+export default function ReviewPage({ lane }: { lane: Lane }) {
   const ed = useEditor();
   const nav = useNavigate();
   const [filter, setFilter] = useState<"open" | "all">("open");
   const [touched, setTouched] = useState<Set<string>>(new Set()); // decided here: stay in view
   if (!ed.project) return <div className="empty">No project open.</div>;
-  const rows = ed.proposals
+  const mine = ed.proposals.filter((p) => isSuggestion(p) === (lane === "suggestions"));
+  const rows = mine
     .filter((p) => filter === "all" || touched.has(p.id) || ["pending", "note", "error", "failed"].includes(p.status))
     .sort((a, b) => SHOW.indexOf(a.status) - SHOW.indexOf(b.status) || b.created - a.created);
-  const pending = ed.proposals.filter((p) => p.status === "pending");
+  const pending = mine.filter((p) => p.status === "pending");
   const groups = new Map<string, { label: string; source: string; n: number }>();
   for (const p of pending) {
     if (!p.group) continue;
@@ -28,7 +30,7 @@ export default function ReviewPage() {
   }
 
   return (
-    <Paper size="full" title={`Proposals — ${ed.project.name}`}>
+    <Paper size="full" title={lane === "remarks" ? `Your remarks — ${ed.project.name}` : `Suggestions — ${ed.project.name}`}>
       <div className="review-bar">
         <label><input type="radio" checked={filter === "open"} onChange={() => setFilter("open")} /> open</label>
         <label><input type="radio" checked={filter === "all"} onChange={() => setFilter("all")} /> all</label>
@@ -37,9 +39,13 @@ export default function ReviewPage() {
           <button onClick={async () => { for (const p of pending) { setTouched((t) => new Set(t).add(p.id)); await ed.accept(p.id); } }}>Accept all {pending.length}</button>
         )}
       </div>
-      <LookOver project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
-      <StyleCheck project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
-      <Consistency project={ed.project.name} onStarted={() => ed.watchSuggestions()} />
+      {lane === "suggestions" && (
+        <>
+          <LookOver project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
+          <StyleCheck project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
+          <Consistency project={ed.project.name} onStarted={() => ed.watchSuggestions()} />
+        </>
+      )}
       {[...groups].filter(([, g]) => g.n > 1).map(([id, g]) => (
         <div key={id} className="group-bar">
           <span><strong>{g.label}</strong> <span className="muted small">{g.source} · {g.n} places</span></span>
@@ -47,7 +53,11 @@ export default function ReviewPage() {
           <button onClick={() => ed.rejectGroup(id)}>Dismiss all</button>
         </div>
       ))}
-      {!rows.length && <div className="muted">Nothing to review. Talk while selecting text on the Write page.</div>}
+      {!rows.length && (
+        <div className="muted">
+          {lane === "remarks" ? "Nothing to review. Talk while selecting text on the Write page." : "No suggestions open."}
+        </div>
+      )}
       {rows.map((p) => (
         <article key={p.id} className={`proposal ${p.status}`}>
           <header>
@@ -146,6 +156,7 @@ function LookOver({ project, onStarted, proposals }: { project: string; onStarte
           </span>
         )}
       </div>
+      <Learning project={project} s={s} onChange={load} />
       {!!Object.keys(stats).length && (
         <div className="muted small">
           Kept so far:{" "}
@@ -258,6 +269,33 @@ function Consistency({ project, onStarted }: { project: string; onStarted: () =>
         )}
       </div>
       {err && <div className="error small">{err}</div>}
+    </div>
+  );
+}
+
+// Where rule learning stands: it ends by itself (full, or settled after looks whose
+// rules were not kept), or is frozen in the settings; "learn again" restarts it
+function Learning({ project, s, onChange }: { project: string; s: SweepStatus; onChange: () => void }) {
+  const l = s.learning;
+  if (!l) return null;
+  const text = {
+    learning: `learning house-style rules (${l.learned} of at most ${l.max_learned}; settles after ${l.settle_after} looks with none kept, now ${l.quiet})`,
+    settled: `rule learning has settled (${l.learned} learned): looks now bring follow-ups only`,
+    full: `rule learning is complete: ${l.learned} rules learned, the most allowed`,
+    frozen: "rule learning is off (Paper → Context)",
+  }[l.state];
+  return (
+    <div className="muted small">
+      {text}
+      {(l.state === "settled" || l.state === "full") && (
+        <>
+          {" "}
+          <button className="link small" onClick={async () => { await api.learnAgain(project); onChange(); }}>learn again</button>
+        </>
+      )}
+      {" · "}
+      {s.open_suggestions} suggestion{s.open_suggestions === 1 ? "" : "s"} open
+      {s.open_suggestions >= s.max_open ? ` (the most allowed: background checks pause until some are decided)` : ` of at most ${s.max_open}`}
     </div>
   );
 }

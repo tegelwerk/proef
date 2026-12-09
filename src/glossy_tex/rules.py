@@ -253,6 +253,23 @@ def pending_parts(p: Project) -> list[Part]:
     ]
 
 
+def mark_checked(p: Project, files: list[str]) -> None:
+    """The sections of these files count as checked as they are now. Called when the
+    author accepts a suggestion: the change came from the checks themselves, and
+    checking it again would only feed the loop. The author's own edits still
+    trigger a new check."""
+    paper = Paper(p)
+    rules = active(p)
+    cfg = ctxconfig.load(p)["rules"]
+    f = _done_file(p)
+    done = json.loads(f.read_text()) if f.exists() else {}
+    for x in parts(paper):
+        if x.file in files:
+            done[f"{x.file}:{x.label}"] = _key(paper.text[x.file][x.start : x.end], rules, cfg)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(done, indent=1))
+
+
 def active(p: Project) -> list[Rule]:
     s = load_stats(p)
     cfg = ctxconfig.load(p)["rules"]
@@ -456,6 +473,9 @@ def _check(p: Project, complete: Any, model: str, only_changed: bool) -> dict[st
     paper = Paper(p)
     todo = pending_parts(p) if only_changed else parts(paper)
     stats = load_stats(p)
+    from .sweep import room
+
+    space = room(p)
     props = p.proposals()
     # never suggest again what is pending, or what was dismissed, for the same rule and text
     seen = {
@@ -475,16 +495,26 @@ def _check(p: Project, complete: Any, model: str, only_changed: bool) -> dict[st
     made: list[dict[str, Any]] = []
     done = json.loads(_done_file(p).read_text()) if _done_file(p).exists() else {}
 
+    if space == 0:
+        summary["paused"] = "the suggestion queue is full; sections stay due until it is worked down"
+        summary["checked"] = []
+        return summary
+
     def add(rec: dict[str, Any]) -> None:
         key = (rec["rule_id"], (rec["span"] or "").strip())
-        if key in seen:
+        if key in seen or len(made) >= space:
             return
         seen.add(key)
         made.append(rec)
         summary["fixes" if rec["kind"] == "rule" else "flags"] += 1
 
     terms = vocabulary(paper)
+    checked = []
     for part in todo:
+        if len(made) >= space:
+            summary["paused"] = "the suggestion queue filled up; the rest stays due"
+            break
+        checked.append(part.label)
         src = paper.text[part.file]
         by_id = {r.id: r for r in rules}
         for f in plain_checks(src, part, cfg, rules, terms):
@@ -538,6 +568,7 @@ def _check(p: Project, complete: Any, model: str, only_changed: bool) -> dict[st
                 )
                 n += 1
         done[f"{part.file}:{part.label}"] = _key(src[part.start : part.end], rules, cfg)
+    summary["checked"] = checked
     p.merge_proposals(made)
     _done_file(p).write_text(json.dumps(done, indent=1))
     state = {"last": summary}
