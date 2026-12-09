@@ -1,9 +1,12 @@
 // The current item of the review queue, under the editor: one open proposal
-// at a time (oldest first, the order the remarks were made), with its diff and
-// the decision buttons. Notes (answers to questions) appear here too, to be
-// dismissed. The next item comes up as soon as one is decided.
+// at a time, with its diff and the decision buttons. Remarks come first, oldest
+// first; then suggestions (repeats of a change, follow-ups), in document order.
+// Notes (answers to questions) appear here too, to be dismissed.
+//
+// Keys, outside text fields: Tab accepts and goes to the next, Esc dismisses,
+// Shift+Tab skips. After a key, the source and PDF jump to the next item.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Proposal } from "../api";
 import { useEditor } from "../state";
 import { usageText } from "../usage";
@@ -11,16 +14,32 @@ import Diff from "./Diff";
 import ParaDiff, { isRegion, regionText } from "./ParaDiff";
 
 const OPEN = new Set(["pending", "note"]);
+const SUGGESTED = new Set(["repeat", "follow-up", "style-rule", "flag"]);
+const isSuggestion = (p: Proposal) => SUGGESTED.has(p.kind || "");
+
+function order(a: Proposal, b: Proposal): number {
+  const sa = isSuggestion(a), sb = isSuggestion(b);
+  if (sa !== sb) return sa ? 1 : -1;
+  if (!sa) return a.created - b.created;
+  return (a.file || "").localeCompare(b.file || "") || (a.line_start || 0) - (b.line_start || 0);
+}
 
 export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void }) {
   const ed = useEditor();
   const [skip, setSkip] = useState(0);
   const [busy, setBusy] = useState(false);
-  const queue = useMemo(
-    () => ed.proposals.filter((p) => OPEN.has(p.status)).sort((a, b) => a.created - b.created),
-    [ed.proposals],
-  );
+  const queue = useMemo(() => ed.proposals.filter((p) => OPEN.has(p.status)).sort(order), [ed.proposals]);
   const current = queue.length ? queue[skip % queue.length] : null;
+  const group = current?.group ? queue.filter((p) => p.group === current.group && p.status === "pending") : [];
+  const follow = useRef(false); // a key was used: show the next item in the source and PDF
+
+  useEffect(() => {
+    if (follow.current && current) {
+      follow.current = false;
+      onGoTo(current);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id]);
 
   // a new item at the front of the queue, or the queue shrinking, resets the skip
   useEffect(() => {
@@ -36,6 +55,28 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
       setBusy(false);
     }
   };
+
+  // Tab, Esc, Shift+Tab, unless typing in a field (the source editor counts as a field
+  // only while it has a selection, so Tab still leaves it otherwise)
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  keys.current = (e: KeyboardEvent) => {
+    if (!current || busy || (e.key !== "Tab" && e.key !== "Escape")) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+    if (t?.closest(".cm-editor") && (getSelection()?.toString() || "").length > 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    follow.current = true;
+    if (e.key === "Escape") decide(ed.reject);
+    else if (e.shiftKey) setSkip((s) => s + 1);
+    else if (current.status === "note") decide(ed.reject);
+    else decide(ed.accept);
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, []);
 
   if (!current) {
     const failed = ed.proposals.filter((p) => p.status === "failed" || p.status === "error").length;
@@ -58,8 +99,14 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
           </button>
         )}
         <span className="muted small" title={usageText(current)}>
-          {current.region ? regionText(current) : current.kind} · {current.model}
+          {current.region ? regionText(current) : current.kind}
+          {current.model ? ` · ${current.model}` : ""}
         </span>
+        {current.source && (
+          <span className={`badge conf-${current.confidence || "medium"}`} title="where this suggestion comes from, and how sure it is">
+            {current.source} · {current.confidence || "medium"}
+          </span>
+        )}
         <span className="queue-pos muted small">
           {queue.length > 1 ? `${(skip % queue.length) + 1} of ${queue.length} open` : "1 open"}
         </span>
@@ -84,6 +131,18 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
         {queue.length > 1 && (
           <button disabled={busy} onClick={() => setSkip((s) => s + 1)}>Skip for now</button>
         )}
+        {group.length > 1 && (
+          <>
+            <span className="sep" />
+            <button disabled={busy} onClick={() => { setBusy(true); ed.acceptGroup(current.group!).finally(() => setBusy(false)); }}>
+              Accept all {group.length}
+            </button>
+            <button disabled={busy} onClick={() => { setBusy(true); ed.rejectGroup(current.group!).finally(() => setBusy(false)); }}>
+              Dismiss all {group.length}
+            </button>
+          </>
+        )}
+        <span className="keys muted small">Tab accept · Esc dismiss · Shift+Tab skip</span>
       </div>
     </div>
   );

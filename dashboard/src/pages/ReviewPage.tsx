@@ -1,5 +1,6 @@
 import { Paper } from "@blueskyproject/finch";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { api, type SweepStatus, type SuggestionState } from "../api";
 import { useNavigate } from "react-router";
 import Diff from "../components/Diff";
 import ParaDiff, { isRegion, regionText } from "../components/ParaDiff";
@@ -18,6 +19,13 @@ export default function ReviewPage() {
     .filter((p) => filter === "all" || touched.has(p.id) || ["pending", "note", "error", "failed"].includes(p.status))
     .sort((a, b) => SHOW.indexOf(a.status) - SHOW.indexOf(b.status) || b.created - a.created);
   const pending = ed.proposals.filter((p) => p.status === "pending");
+  const groups = new Map<string, { label: string; source: string; n: number }>();
+  for (const p of pending) {
+    if (!p.group) continue;
+    const g = groups.get(p.group) || { label: p.group_label || p.group, source: p.source || "", n: 0 };
+    g.n += 1;
+    groups.set(p.group, g);
+  }
 
   return (
     <Paper size="full" title={`Proposals — ${ed.project.name}`}>
@@ -29,11 +37,20 @@ export default function ReviewPage() {
           <button onClick={async () => { for (const p of pending) { setTouched((t) => new Set(t).add(p.id)); await ed.accept(p.id); } }}>Accept all {pending.length}</button>
         )}
       </div>
+      <LookOver project={ed.project.name} onStarted={() => ed.watchSuggestions()} proposals={ed.proposals.length} />
+      {[...groups].filter(([, g]) => g.n > 1).map(([id, g]) => (
+        <div key={id} className="group-bar">
+          <span><strong>{g.label}</strong> <span className="muted small">{g.source} · {g.n} places</span></span>
+          <button className="primary" onClick={() => ed.acceptGroup(id)}>Accept all {g.n}</button>
+          <button onClick={() => ed.rejectGroup(id)}>Dismiss all</button>
+        </div>
+      ))}
       {!rows.length && <div className="muted">Nothing to review. Talk while selecting text on the Write page.</div>}
       {rows.map((p) => (
         <article key={p.id} className={`proposal ${p.status}`}>
           <header>
             <span className="said">“{p.instruction}”</span>
+            {p.source && <span className={`badge conf-${p.confidence || "medium"}`}>{p.source} · {p.confidence || "medium"}</span>}
             <span className={`badge ${p.status}`}>{p.status}</span>
           </header>
           {p.utterance && p.utterance.trim() !== p.instruction.trim() && <div className="muted small">from: “{p.utterance}”</div>}
@@ -62,5 +79,71 @@ export default function ReviewPage() {
         </article>
       ))}
     </Paper>
+  );
+}
+
+// Look over recent changes: follow-ups elsewhere and house-style rules, on request
+// (and by itself every so many accepted edits, as glossy-context.yaml says)
+function LookOver({ project, onStarted, proposals }: { project: string; onStarted: () => void; proposals: number }) {
+  const [s, setS] = useState<SweepStatus | null>(null);
+  const [stats, setStats] = useState<SuggestionState["stats"]>({});
+  const [fu, setFu] = useState(true);
+  const [rules, setRules] = useState(true);
+  const [err, setErr] = useState("");
+  const load = () => {
+    api.sweepStatus(project).then(setS, (e: Error) => setErr(e.message));
+    api.suggestions(project).then((x) => setStats(x.stats), () => {});
+  };
+  useEffect(load, [project, proposals]);
+  useEffect(() => {
+    if (!s?.running) return;
+    const t = setTimeout(load, 2000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s]);
+  if (!s) return null;
+  const since = s.since ? new Date(s.since * 1000).toLocaleString() : "the start";
+  const last = s.last;
+  return (
+    <div className="lookover">
+      <div>
+        <strong>Look over recent changes</strong>{" "}
+        <span className="muted small">
+          since {since}: {s.accepted_since} accepted edit{s.accepted_since === 1 ? "" : "s"}, {s.changed_lines} changed line{s.changed_lines === 1 ? "" : "s"}
+          {s.changed_files.length ? ` in ${s.changed_files.join(", ")}` : ""}
+        </span>
+      </div>
+      <div className="lookover-row">
+        <label><input type="checkbox" checked={fu} onChange={(e) => setFu(e.target.checked)} /> follow-ups elsewhere</label>
+        <label><input type="checkbox" checked={rules} onChange={(e) => setRules(e.target.checked)} /> house-style rules</label>
+        <button
+          className="primary"
+          disabled={s.running || !s.changed_lines || (!fu && !rules)}
+          onClick={async () => {
+            setErr("");
+            try {
+              setS(await api.sweep(project, fu, rules));
+              onStarted();
+            } catch (e) {
+              setErr((e as Error).message);
+            }
+          }}
+        >
+          {s.running ? "Looking…" : "Look now"}
+        </button>
+        {last && !s.running && (
+          <span className="muted small">
+            last look: {last.error || `${last.follow_ups} follow-up${last.follow_ups === 1 ? "" : "s"}, ${last.rules} rule${last.rules === 1 ? "" : "s"}${last.note ? ` — ${last.note}` : ""}`}
+          </span>
+        )}
+      </div>
+      {!!Object.keys(stats).length && (
+        <div className="muted small">
+          Kept so far:{" "}
+          {Object.entries(stats).map(([src, v]) => `${src} ${v.accepted} of ${v.accepted + v.dismissed}`).join(" · ")}
+        </div>
+      )}
+      {err && <div className="error small">{err}</div>}
+    </div>
   );
 }

@@ -172,3 +172,15 @@ mark.word-add { background: #abefc6; color: #05603a; text-decoration: underline;
 .compile-drawer .drawer-head { display: flex; justify-content: space-between; align-items: center; position: sticky; top: -6px; background: white; padding: 2px 0; }
 .compile-drawer h3 { font-size: 13px; margin: 6px 0 2px; }
 .toolbar .log-button.bad { color: #b42318; border-color: #fda29b; }
+
+/* ---- suggestions ------------------------------------------------------------------- */
+.badge.conf-high { background: #dcfce7; color: #166534; }
+.badge.conf-medium { background: #fef9c3; color: #854d0e; }
+.badge.conf-low { background: #f2f4f7; color: #475467; }
+.action-panel .keys { margin-left: auto; }
+.action-panel .actions .sep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 4px; }
+.lookover { border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; margin: 6px 0 10px; background: #f9fafb; font-size: 13px; }
+.lookover-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.lookover-row button { padding: 3px 12px; }
+.group-bar { display: flex; gap: 10px; align-items: center; border: 1px solid var(--rule); border-left: 3px solid var(--accent); border-radius: 6px; padding: 6px 10px; margin: 4px 0; background: white; font-size: 13px; }
+.group-bar span:first-child { flex: 1; }

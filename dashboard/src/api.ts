@@ -19,7 +19,12 @@ export type Proposal = {
   created: number;
   instruction: string;
   utterance: string;
-  kind: string | null;
+  kind: string | null; // a remark's kind, or a suggestion's: repeat, follow-up, style-rule
+  source?: string; // suggestions: "repeated change", "look-over"
+  confidence?: "high" | "medium" | "low";
+  group?: string; // suggestions that can be accepted together
+  group_label?: string;
+  suggesting?: boolean; // on an accepted edit: repeats are being looked for
   model: string;
   status: "pending" | "note" | "accepted" | "rejected" | "failed" | "error";
   file?: string;
@@ -70,6 +75,15 @@ export type ContextConfigView = {
   aliases: string[];
   problems: string[];
 };
+export type SweepStatus = {
+  since: number | null;
+  accepted_since: number;
+  changed_lines: number;
+  changed_files: string[];
+  running: boolean;
+  last: { time: number; made: number; follow_ups: number; rules: number; note: string; error: string | null; dropped: string[] } | null;
+};
+export type SuggestionState = { running: boolean; stats: Record<string, { accepted: number; dismissed: number }> };
 export type PaperContextView = {
   style_file: string | null;
   style: string;
@@ -141,6 +155,12 @@ export const api = {
   refreshSummaries: (name: string) => call<SummaryState>("POST", `${P(name)}/summaries/refresh`),
   accept: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/accept`),
   reject: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/reject`),
+  acceptGroup: (name: string, g: string) =>
+    call<{ accepted: number; left: number; commit: string | null }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/accept`),
+  rejectGroup: (name: string, g: string) => call<{ dismissed: number }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/reject`),
+  suggestions: (name: string) => call<SuggestionState>("GET", `${P(name)}/suggestions`),
+  sweepStatus: (name: string) => call<SweepStatus>("GET", `${P(name)}/sweep`),
+  sweep: (name: string, follow_ups = true, rules = true) => call<SweepStatus>("POST", `${P(name)}/sweep`, { follow_ups, rules }),
   history: (name: string) => call<Commit[]>("GET", `${P(name)}/history`),
   inbox: (name: string) => call<InboxItem[]>("GET", `${P(name)}/inbox`),
   inboxAdd: (name: string, text: string, title = "", origin = "pasted") =>

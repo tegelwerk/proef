@@ -139,6 +139,15 @@ For these, the model writes only the new text of the region; the editor knows th
 
 After the model replies, the editor checks what a rewrite lost or invented: dropped `\label`, `\cite` and `\ref`, fewer formulas, and citation keys that are not in your bibliography. These show as **Check:** lines on the proposal. Region proposals are shown paragraph by paragraph, before and after side by side, with unchanged paragraphs folded. Accept is all-or-nothing and one commit, as for any edit.
 
+## Suggestions: what else should change
+
+Suggestions are proposals nobody asked for: the same object as an edit (a place, literal replacements, a check on accept that they still apply), plus where they come from, a confidence and the reason. They queue after your own remarks, in document order.
+
+- **Repeated changes.** After every accepted edit, its word-level changes ("fibers" → "fibres", `\vv` → `\species`, a renamed term) are searched for across the sources: whole words, outside comments and label, reference and citation keys, the capitalised form too, and not where the new wording is already in place. One call to the `fast` model checks the places in context and keeps those where the same change reads right (high confidence); without a model they are kept unchecked (medium). All repeats of one change form a group: **Accept all** applies them in one commit.
+- **Looking over recent changes.** Review → **Look now** (and by itself every 10 accepted edits) sends the diff since the last look (accepted edits and your own typing), what you asked for and what you rejected, and the whole source. Back come follow-ups elsewhere in the paper, and house-style rules the changes show; a rule, once accepted, is a line under "Learned from edits" in `glossy-style.md` and shapes every later edit.
+- **Stepping through.** On Write, the current item shows under the editor. **Tab** accepts it and jumps the source and PDF to the next, **Esc** dismisses, **Shift+Tab** skips (not while typing in a field).
+- **Keeping count.** Review shows, per source, how many suggestions were kept, so a source that is mostly dismissed can be turned off (`repeats.enabled`, `sweep.auto` in `glossy-context.yaml`).
+
 ## How a remark becomes an edit
 
 Each clause of what was said becomes a W3C Web Annotation with its targets, and each target is located in the sources:

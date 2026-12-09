@@ -19,6 +19,7 @@ from . import context as ctx
 from . import ctxconfig, inbox
 from . import proposals as props
 from . import regions as rg
+from . import repeats as rp
 from . import summaries as sm
 from . import sweep as sw
 from .llm import LLMError, MockLLM, RouterLLM
@@ -210,6 +211,38 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         sw.run_later(p, complete, alias, paper, follow_ups=b.follow_ups, rules=b.rules)
         return sw.status(p)
 
+    def repeat_model(p: Any) -> tuple[Any, str]:
+        """The check for repeated changes: repeats.model, else fast, else the paper's edit model."""
+        cfg = ctxconfig.load(p)
+        if not cfg["repeats"]["check_with_model"] or isinstance(model, MockLLM):
+            return None, ""  # the places are still suggested, unchecked
+        aliases = getattr(model, "aliases", [])
+        for a in (cfg["repeats"]["model"], "fast", cfg["model"]["edits"]):
+            if a and a in aliases:
+                return model.completer(a), a
+        return model.completer(None), getattr(model, "default", "")
+
+    @app.get("/projects/{name}/suggestions", dependencies=[Depends(auth)])
+    def suggestions(name: str) -> dict[str, Any]:
+        p = project(name)
+        return {"running": rp.running(p) or sw.status(p)["running"], "stats": props.stats(p)}
+
+    @app.post("/projects/{name}/groups/{group}/accept", dependencies=[Depends(auth)])
+    def accept_group(name: str, group: str) -> dict[str, Any]:
+        p = project(name)
+        try:
+            out = props.accept_group(p, group)
+        except KeyError as e:
+            raise HTTPException(404, f"no pending suggestions in {group}") from e
+        except Conflict as e:
+            raise HTTPException(409, str(e)) from e
+        refresh_summaries(p)
+        return out
+
+    @app.post("/projects/{name}/groups/{group}/reject", dependencies=[Depends(auth)])
+    def reject_group(name: str, group: str) -> dict[str, Any]:
+        return props.reject_group(project(name), group)
+
     @app.get("/projects/{name}/sweep", dependencies=[Depends(auth)])
     def sweep_status(name: str) -> dict[str, Any]:
         return sw.status(project(name))
@@ -347,9 +380,14 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             p = project(name)
             out = props.accept(p, pid)
             refresh_summaries(p)
+            suggesting = False
+            if out.get("kind") not in props.SUGGESTED:
+                # the same change elsewhere: suggestions appear in Review shortly
+                check, alias = repeat_model(p)
+                suggesting = rp.suggest_later(p, out, check, alias)
             if sw.due(p):  # every so many accepted edits, look over them
                 start_sweep(p)
-            return out
+            return {**out, "suggesting": suggesting}
         except KeyError as e:
             raise HTTPException(404, f"no proposal {pid}") from e
         except Conflict as e:

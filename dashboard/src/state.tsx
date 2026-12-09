@@ -49,6 +49,9 @@ type Editor = {
   addProposals: (p: Proposal[]) => void;
   accept: (id: string) => Promise<void>;
   reject: (id: string) => Promise<void>;
+  acceptGroup: (group: string) => Promise<void>;
+  rejectGroup: (group: string) => Promise<void>;
+  watchSuggestions: () => void; // follow a background job until its suggestions are in
   remarks: Remark[];
   addRemark: (r: Remark) => void;
   updateRemark: (id: string, r: Partial<Remark>) => void;
@@ -124,6 +127,24 @@ export function EditorProvider({ children }: { children: ReactNode }) {
 
   const refreshProposals = useCallback(async () => {
     if (project) setProposals(await api.proposals(project.name));
+  }, [project]);
+
+  // suggestions are made in the background (repeats after an accept, a look over recent
+  // changes): poll until the job is done, then once more
+  const watching = useRef(false);
+  const watchSuggestions = useCallback(() => {
+    if (!project || watching.current) return;
+    watching.current = true;
+    const name = project.name;
+    let n = 0;
+    const tick = async () => {
+      n += 1;
+      const s = await api.suggestions(name).catch(() => ({ running: false }));
+      setProposals(await api.proposals(name));
+      if (s.running && n < 200) setTimeout(tick, 1500);
+      else watching.current = false;
+    };
+    setTimeout(tick, 800);
   }, [project]);
 
   const openFile = useCallback(
@@ -202,13 +223,14 @@ export function EditorProvider({ children }: { children: ReactNode }) {
         const done = await api.accept(project.name, id);
         setProposals((old) => old.map((p) => (p.id === id ? done : p)));
         if (done.file && done.file === path) await openFile(done.file);
-        say(`Applied to ${done.file}${done.commit ? ` (commit ${done.commit})` : ""}`);
+        say(`Applied to ${done.file}${done.commit ? ` (commit ${done.commit})` : ""}${done.suggesting ? "; looking for the same change elsewhere…" : ""}`);
+        if (done.suggesting) watchSuggestions();
         if (settings.autoCompile) await compile();
       } catch (e) {
         say((e as Error).message);
       }
     },
-    [project, proposals, path, dirty, save, openFile, settings.autoCompile, compile],
+    [project, proposals, path, dirty, save, openFile, settings.autoCompile, compile, watchSuggestions],
   );
 
   const reject = useCallback(
@@ -218,6 +240,32 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       setProposals((old) => old.map((p) => (p.id === id ? done : p)));
     },
     [project],
+  );
+
+  const acceptGroup = useCallback(
+    async (group: string) => {
+      if (!project) return;
+      if (dirty && !(await save())) return;
+      try {
+        const r = await api.acceptGroup(project.name, group);
+        await refreshProposals();
+        if (path) await openFile(path);
+        say(`Applied in ${r.accepted} place${r.accepted === 1 ? "" : "s"}${r.left ? `; ${r.left} no longer apply` : ""}${r.commit ? ` (commit ${r.commit})` : ""}`);
+        if (settings.autoCompile) await compile();
+      } catch (e) {
+        say((e as Error).message);
+      }
+    },
+    [project, dirty, save, refreshProposals, path, openFile, settings.autoCompile, compile],
+  );
+
+  const rejectGroup = useCallback(
+    async (group: string) => {
+      if (!project) return;
+      await api.rejectGroup(project.name, group);
+      await refreshProposals();
+    },
+    [project, refreshProposals],
   );
 
   const addRemark = useCallback((r: Remark) => setRemarks((old) => [r, ...old].slice(0, 100)), []);
@@ -241,10 +289,12 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     () => ({
       config, configError, settings, setSettings, project, openProject, refreshProject, path, text, version, dirty,
       openFile, setText, save, compile, compiling, lastCompile, pdfVersion, proposals, refreshProposals, addProposals,
+      acceptGroup, rejectGroup, watchSuggestions,
       accept, reject, remarks, addRemark, updateRemark, message, say, jump, jumpTo,
     }),
     [config, configError, settings, setSettings, project, openProject, refreshProject, path, text, version, dirty,
      openFile, setText, save, compile, compiling, lastCompile, pdfVersion, proposals, refreshProposals, addProposals,
+     acceptGroup, rejectGroup, watchSuggestions,
      accept, reject, remarks, addRemark, updateRemark, message, jump, jumpTo],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

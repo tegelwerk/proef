@@ -27,6 +27,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "regions": {"context_chars": 800},
     "decisions": {"count": 8},
     "inbox": {"material_chars": 360000},
+    "repeats": {"enabled": True, "check_with_model": True, "max": 30, "model": ""},
     "sweep": {
         "auto": True,
         "every": 10,
@@ -47,6 +48,7 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("regions", "context_chars"): (0, 20000),
     ("decisions", "count"): (0, 50),
     ("inbox", "material_chars"): (1000, 2000000),
+    ("repeats", "max"): (1, 200),
     ("sweep", "every"): (1, 500),
     ("sweep", "max_follow_ups"): (0, 100),
     ("sweep", "max_rules"): (0, 30),
@@ -88,6 +90,12 @@ decisions:
 
 inbox:
   material_chars: {inbox[material_chars]}  # longer Inbox material is condensed first
+
+repeats:                     # after an accepted edit, the same change elsewhere in the paper
+  enabled: {repeats[enabled]}
+  check_with_model: {repeats[check_with_model]}  # one fast model call keeps only places where it reads right
+  max: {repeats[max]}                 # suggestions per accepted edit
+  model: "{repeats[model]}"              # router alias for the check (empty: fast, else the paper's edit model)
 
 sweep:                       # look over recent changes (Review): follow-ups elsewhere, house-style rules
   auto: {sweep[auto]}           # by itself, every so many accepted edits

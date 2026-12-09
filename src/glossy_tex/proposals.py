@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import json
 import re
 import time
 import uuid
@@ -360,10 +361,11 @@ def accept(p: Project, pid: str) -> dict[str, Any]:
         "".join(difflib.unified_diff(cur.splitlines(True), new.splitlines(True), f"a/{f}", f"b/{f}"))
         for f, cur, _, new in staged
     )
-    swept = rec.get("kind") in ("follow-up", "style-rule")
+    swept = rec.get("kind") in ("follow-up", "style-rule", "repeat")
     rec["commit"] = p.commit(rec["instruction"][:80] if swept else f"Voice edit: {rec['instruction'][:70]}")
     props[pid] = rec
     p.save_proposals(props)
+    count(p, [rec], "accepted")
     return rec
 
 
@@ -376,4 +378,94 @@ def reject(p: Project, pid: str) -> dict[str, Any]:
     rec["decided"] = time.time()
     props[pid] = rec
     p.save_proposals(props)
+    count(p, [rec], "dismissed")
     return rec
+
+
+SUGGESTED = ("repeat", "follow-up", "style-rule", "flag")
+
+
+def count(p: Project, recs: list[dict[str, Any]], outcome: str) -> None:
+    """Per source of suggestions, how many were accepted and dismissed: the start of
+    learning which sources earn their place."""
+    recs = [r for r in recs if r.get("source")]
+    if not recs:
+        return
+    f = p.root / ".glossy-tex" / "suggestion_stats.json"
+    stats = json.loads(f.read_text()) if f.exists() else {}
+    for r in recs:
+        row = stats.setdefault(r["source"], {"accepted": 0, "dismissed": 0})
+        row[outcome] = row.get(outcome, 0) + 1
+    f.write_text(json.dumps(stats, indent=1))
+
+
+def stats(p: Project) -> dict[str, Any]:
+    f = p.root / ".glossy-tex" / "suggestion_stats.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def accept_group(p: Project, group: str) -> dict[str, Any]:
+    """Every pending suggestion of one group (all repeats of one change), in one commit.
+    Places whose text has changed since are left pending, with the reason."""
+    props = p.proposals()
+    members = [r for r in props.values() if r.get("group") == group and r["status"] == "pending"]
+    if not members:
+        raise KeyError(group)
+    texts: dict[str, tuple[str, str]] = {}
+    done, failed = [], []
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    for r in members:
+        by_file.setdefault(r.get("file") or "", []).append(r)
+    for rel, rs in by_file.items():
+        cur, version = p.read(rel)
+        exact = all(pt.get("at") and pt.get("base_version") == version for r in rs for pt in r.get("parts") or [])
+        if exact:
+            # the file is as it was when suggested: replace at the recorded places, last first,
+            # so neighbouring places cannot get in each other's way
+            spots = sorted(((pt["at"], r) for r in rs for pt in r["parts"]), key=lambda x: -x[0][0])
+            new, last = cur, len(cur) + 1
+            for (i, j, b), r in spots:
+                if j > last:  # overlapping places: keep the later one only
+                    failed.append(r)
+                    continue
+                new, last = new[:i] + b + new[j:], i
+                done.append(r)
+            texts[rel] = (new, version)
+            continue
+        # the file moved on: each edit must still occur exactly once, applied in turn
+        for r in sorted(rs, key=lambda r: r.get("line_start") or 0):
+            nxt, err = lx.apply_edits(cur, [e for pt in r.get("parts") or [] for e in pt["edits"]])
+            if err:
+                r.setdefault("warnings", []).append(f"not applied with its group: {err}")
+                failed.append(r)
+                continue
+            cur = nxt
+            done.append(r)
+        texts[rel] = (cur, version)
+    if not done:
+        raise Conflict("none of the suggestions still applies; the text has changed")
+    for f, (new, version) in texts.items():
+        p.write(f, new, version)
+    label = members[0].get("group_label") or group
+    commit = p.commit(f"{members[0].get('source', 'suggestions').capitalize()}: {label} ({len(done)} places)")
+    now = time.time()
+    for r in done:
+        r.update({"status": "accepted", "accepted": now, "commit": commit})
+        props[r["id"]] = r
+    for r in failed:
+        props[r["id"]] = r
+    p.save_proposals(props)
+    count(p, done, "accepted")
+    return {"group": group, "accepted": len(done), "left": len(failed), "commit": commit}
+
+
+def reject_group(p: Project, group: str) -> dict[str, Any]:
+    props = p.proposals()
+    members = [r for r in props.values() if r.get("group") == group and r["status"] == "pending"]
+    now = time.time()
+    for r in members:
+        r.update({"status": "rejected", "decided": now})
+        props[r["id"]] = r
+    p.save_proposals(props)
+    count(p, members, "dismissed")
+    return {"group": group, "dismissed": len(members)}
