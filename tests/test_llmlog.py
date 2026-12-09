@@ -48,7 +48,8 @@ def test_a_spoken_edit_is_logged_exactly(tmp_path: Path):
     assert isinstance(system, list) and any(b.get("cache_control") for b in system)  # as sent, markers and all
     assert e["params"]["model"] == "m" and e["params"]["temperature"] == 0
     assert c.delete("/projects/paper/llm-log").status_code == 200
-    assert c.get("/projects/paper/llm-log").json()["calls"] == []
+    # (background summaries may log a call of their own right after)
+    assert not any(r["purpose"] == "edit" for r in c.get("/projects/paper/llm-log").json()["calls"])
 
 
 def test_purposes_errors_and_switching_off(tmp_path: Path):

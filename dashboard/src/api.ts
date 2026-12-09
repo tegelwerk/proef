@@ -1,7 +1,8 @@
 // Calls to the editor's control API (proxied at /api by Vite).
 
 export type FileEntry = { path: string; kind: "text" | "figure" | "other"; size: number; main: boolean };
-export type Commit = { id: string; time: string; message: string };
+export type Commit = { id: string; time: string; message: string; undoable?: boolean };
+export type VersionView = { id: string; message: string; files: { path: string; added: string; removed: string }[]; diff: string; undoable: boolean };
 export type ProjectInfo = { name: string; main: string; files: FileEntry[]; pdf: boolean; history: Commit[] };
 export type ProjectRow = { name: string; main: string; pdf: boolean; modified: number };
 export type LogLine = {
@@ -243,6 +244,11 @@ export const api = {
   learnAgain: (name: string) => call<unknown>("POST", `${P(name)}/sweep/learn-again`),
   sweep: (name: string, follow_ups = true, rules = true) => call<SweepStatus>("POST", `${P(name)}/sweep`, { follow_ups, rules }),
   history: (name: string) => call<Commit[]>("GET", `${P(name)}/history`),
+  version: (name: string, id: string) => call<VersionView>("GET", `${P(name)}/versions/${id}`),
+  undoVersion: (name: string, id: string) => call<{ commit: string | null; undone: string[] }>("POST", `${P(name)}/versions/${id}/undo`),
+  restoreVersion: (name: string, id: string) =>
+    call<{ commit: string | null; rolled_back: number; undone: string[] }>("POST", `${P(name)}/versions/${id}/restore`),
+  undoProposal: (name: string, id: string) => call<{ commit: string | null; undone: string[] }>("POST", `${P(name)}/proposals/${id}/undo`),
   inbox: (name: string) => call<InboxItem[]>("GET", `${P(name)}/inbox`),
   inboxAdd: (name: string, text: string, title = "", origin = "pasted") =>
     call<InboxItem>("POST", `${P(name)}/inbox`, { text, title, origin }),

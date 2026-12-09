@@ -580,8 +580,51 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     def commit(name: str, message: str = "Save point") -> dict[str, Any]:
         return {"commit": project(name).commit(message)}
 
+    @app.get("/projects/{name}/versions/{cid}", dependencies=[Depends(auth)])
+    def version(name: str, cid: str) -> dict[str, Any]:
+        try:
+            return project(name).show(cid)
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.post("/projects/{name}/versions/{cid}/undo", dependencies=[Depends(auth)])
+    def version_undo(name: str, cid: str) -> dict[str, Any]:
+        """Undo one version's change, keeping everything since."""
+        p = project(name)
+        try:
+            full = p._commit_id(cid)
+            head = p.undo(cid)
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        except Conflict as e:
+            raise HTTPException(409, str(e)) from e
+        undone = props.mark_undone(p, [full])
+        refresh_summaries(p)
+        return {"commit": head, "undone": [r["id"] for r in undone]}
+
+    @app.post("/projects/{name}/versions/{cid}/restore", dependencies=[Depends(auth)])
+    def version_restore(name: str, cid: str) -> dict[str, Any]:
+        """The whole paper as it was at a version (a new commit, itself undoable)."""
+        p = project(name)
+        try:
+            head, later = p.restore(cid)
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        undone = props.mark_undone(p, later)
+        refresh_summaries(p)
+        return {"commit": head, "rolled_back": len(later), "undone": [r["id"] for r in undone]}
+
+    @app.post("/projects/{name}/proposals/{pid}/undo", dependencies=[Depends(auth)])
+    def proposal_undo(name: str, pid: str) -> dict[str, Any]:
+        """Undo an accepted edit: its commit is reversed, everything since stays."""
+        p = project(name)
+        rec = p.proposals().get(pid)
+        if not rec or rec.get("status") != "accepted" or not rec.get("commit"):
+            raise HTTPException(400, "only an accepted edit with a commit can be undone")
+        return version_undo(name, rec["commit"])
+
     @app.get("/projects/{name}/history", dependencies=[Depends(auth)])
-    def history(name: str) -> list[dict[str, str]]:
+    def history(name: str) -> list[dict[str, Any]]:
         return project(name).history(50)
 
     return app

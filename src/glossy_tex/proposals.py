@@ -501,3 +501,23 @@ def reject_group(p: Project, group: str) -> dict[str, Any]:
     p.save_proposals(props)
     count(p, members, "dismissed")
     return {"group": group, "dismissed": len(members)}
+
+
+@_locked
+def mark_undone(p: Project, commits: list[str]) -> list[dict[str, Any]]:
+    """Proposals whose accepted change was rolled back: status "undone". An undone
+    suggestion counts as dismissed, so its source and rule learn from it."""
+    full = [c for c in commits if c]
+    if not full:
+        return []
+    props = p.proposals()
+    hit = []
+    for r in props.values():
+        c = r.get("commit") or ""
+        if r.get("status") == "accepted" and c and any(x.startswith(c) or c.startswith(x) for x in full):
+            r.update({"status": "undone", "undone": time.time()})
+            hit.append(r)
+    if hit:
+        p.save_proposals(props)
+        count(p, [r for r in hit if r.get("source")], "dismissed")
+    return hit

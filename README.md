@@ -72,7 +72,7 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 | **Projects** | open or create a paper |
 | **Write** | source and PDF (TeX, Both or PDF), push-to-talk, Inbox; **Log** in the toolbar opens the compile log, and a failed compile opens it by itself |
 | **Review** | proposed edits, accepted or rejected |
-| **Versions** | the paper's history: every accepted edit and save point |
+| **Versions** | the paper's history: every accepted edit, save point, undo and restore; see each version's changes, undo one, or restore the paper to it |
 | **Paper** | what the model knows about this paper, kept with the paper: Context (`glossy-context.yaml`), House style (`glossy-style.md`), Summaries, What is sent |
 | **Settings** | this browser: push-to-talk key, tokens, mock speech, auto-compile, a model override; and what the servers report (TeX tools, router aliases) |
 
@@ -142,6 +142,16 @@ After the model replies, the editor checks what a rewrite lost or invented: drop
 ## Fixing compile problems
 
 On Write, the **Compile** tab under the editor lists the last compile's errors and warnings (undefined citations and references, overfull and underfull boxes included), each with its file and line; TeX names no file for a warning, so it is read off the files the log shows TeX opening and closing. Tick the ones to fix (errors are ticked to begin with) and **Fix selected**: each becomes one model call with the message, the log around it and the source around its line, and comes back as an exact edit in the same tab, to step through with Tab and Esc like any other. An undefined citation or reference is placed where the key is used, with the closest existing keys offered, so a typo becomes a one-word fix; a fix outside your sources (a package to install, an entry for the bibliography) comes back as a note. Accepted fixes recompile (with auto-compile on), and fixes for problems that are gone are marked resolved. A compile with errors brings the tab forward unless your remarks are waiting. Accepting a fix always compiles again (auto-compile or not), so the list stays current; a problem whose fix was accepted is struck through until that compile confirms it. The last compile is kept by the server, so a reload shows the same list, and the list says when the sources changed after it, with **Compile again**. Review → **Compile fixes** lists them all.
+
+## Rolling back
+
+Every accepted change is a version (a git commit in the project), so any of them can be taken back, in three places:
+
+- **Write → Undo** (or say "undo") takes back the last change, whatever made it: a voice edit, a suggestion, a compile fix, a save point.
+- **Review → undo this edit**, on any accepted item (show **all**), takes back that one edit and keeps everything after it. The item is marked *undone*, and an undone suggestion counts as dismissed for learning.
+- **Versions** lists every version with its **changes** (the diff), **undo** for that version alone, and **restore to here** (after a confirmation) to make the whole paper as it was then, files added since included.
+
+Nothing is deleted: an undo or a restore is itself a new version, so it can be undone (undoing an undo reads "Redo"). Unsaved typing is kept as a save point first. If later changes touch the same lines, an undo stops with a message and changes nothing; restore to an earlier version instead. After a rollback the open file reloads and, with auto-compile on, the paper compiles again.
 
 ## Model calls, exactly
 

@@ -244,3 +244,10 @@ table.rules select { padding: 2px 4px; border: 1px solid var(--rule); border-rad
 .call-role { font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.04em; color: #475467; }
 .call-detail .call-reply { background: #f3fbf5; }
 .call-detail .call-reasoning { background: #fffbeb; }
+.versions td.actions { white-space: nowrap; }
+.versions td.actions button.link { margin-left: 10px; font-size: 12px; }
+.versions tr.confirm td { background: #fffaeb; }
+.versions pre.diff { max-height: 420px; overflow: auto; font-size: 12px; background: #f9fafb; padding: 6px; margin: 4px 0; }
+.versions pre.diff .add { background: #ecfdf3; color: #067647; }
+.versions pre.diff .del { background: #fef3f2; color: #b42318; }
+.versions pre.diff .hunk { color: #6941c6; }

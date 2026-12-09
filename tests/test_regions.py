@@ -146,7 +146,7 @@ def test_inbox_material_goes_in_its_own_cached_block(env):
     blocks = [b for b in system if "Material supplied" in b["text"]]
     assert blocks and "tyloses form in old vessels" in blocks[0]["text"] and blocks[0].get("cache_control")
     # the inbox stays out of git
-    assert ".glossy-tex/inbox" not in "".join(p.history(5)[0].values())
+    assert ".glossy-tex/inbox" not in "".join(str(v) for v in p.history(5)[0].values())
     assert c.get("/projects/paper/inbox").json()[0]["id"] == item["id"]
     assert c.delete(f"/projects/paper/inbox/{item['id']}").status_code == 200
     assert c.get("/projects/paper/inbox").json() == []

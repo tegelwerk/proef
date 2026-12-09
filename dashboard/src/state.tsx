@@ -50,6 +50,9 @@ type Editor = {
   accept: (id: string) => Promise<void>;
   reject: (id: string) => Promise<void>;
   acceptGroup: (group: string) => Promise<void>;
+  // roll back: one version's change (or an accepted edit's), or the paper to a version
+  rollback: (how: { version?: string; proposal?: string; restore?: string }) => Promise<boolean>;
+  changes: number; // bumped after anything that adds a version
   rejectGroup: (group: string) => Promise<void>;
   watchSuggestions: () => void; // follow a background job until its suggestions are in
   remarks: Remark[];
@@ -249,6 +252,37 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     [project],
   );
 
+  const [changes, setChanges] = useState(0);
+  const rollback = useCallback(
+    async (how: { version?: string; proposal?: string; restore?: string }) => {
+      if (!project) return false;
+      if (dirty && !(await save())) return false;
+      try {
+        let said = "";
+        if (how.proposal) {
+          const r = await api.undoProposal(project.name, how.proposal);
+          said = `Undone${r.commit ? ` (commit ${r.commit})` : ""}`;
+        } else if (how.version) {
+          const r = await api.undoVersion(project.name, how.version);
+          said = `Undone${r.commit ? ` (commit ${r.commit})` : ""}`;
+        } else if (how.restore) {
+          const r = await api.restoreVersion(project.name, how.restore);
+          said = r.commit ? `Restored to ${how.restore}: ${r.rolled_back} later version${r.rolled_back === 1 ? "" : "s"} rolled back (commit ${r.commit})` : "Nothing to restore: the paper is already like that";
+        }
+        await refreshProposals();
+        if (path) await openFile(path).catch(() => openFile(project.main));
+        setChanges((n) => n + 1);
+        say(said);
+        if (settings.autoCompile) await compile();
+        return true;
+      } catch (e) {
+        say((e as Error).message);
+        return false;
+      }
+    },
+    [project, dirty, save, refreshProposals, path, openFile, settings.autoCompile, compile],
+  );
+
   const acceptGroup = useCallback(
     async (group: string) => {
       if (!project) return;
@@ -296,13 +330,13 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     () => ({
       config, configError, settings, setSettings, project, openProject, refreshProject, path, text, version, dirty,
       openFile, setText, save, compile, compiling, lastCompile, pdfVersion, proposals, refreshProposals, addProposals,
-      acceptGroup, rejectGroup, watchSuggestions,
+      acceptGroup, rejectGroup, watchSuggestions, rollback, changes,
       accept, reject, remarks, addRemark, updateRemark, message, say, jump, jumpTo,
     }),
     [config, configError, settings, setSettings, project, openProject, refreshProject, path, text, version, dirty,
      openFile, setText, save, compile, compiling, lastCompile, pdfVersion, proposals, refreshProposals, addProposals,
-     acceptGroup, rejectGroup, watchSuggestions,
-     accept, reject, remarks, addRemark, updateRemark, message, jump, jumpTo],
+     acceptGroup, rejectGroup, watchSuggestions, rollback, changes,
+     accept, reject, remarks, addRemark, updateRemark, message, say, jump, jumpTo],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

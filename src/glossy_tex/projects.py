@@ -142,11 +142,77 @@ class Project:
             return None  # nothing to commit
         return _git(self.root, "rev-parse", "--short", "HEAD").stdout.strip()
 
-    def history(self, n: int = 30) -> list[dict[str, str]]:
+    def history(self, n: int = 30) -> list[dict[str, Any]]:
         if not (self.root / ".git").exists():
             return []
-        r = _git(self.root, "log", f"-{n}", "--pretty=format:%h%x09%aI%x09%s")
-        return [dict(zip(("id", "time", "message"), ln.split("\t", 2), strict=False)) for ln in r.stdout.splitlines()]
+        r = _git(self.root, "log", f"-{n}", "--pretty=format:%h%x09%aI%x09%p%x09%s")
+        out = []
+        for ln in r.stdout.splitlines():
+            h, t, parents, msg = (ln.split("\t", 3) + ["", "", "", ""])[:4]
+            out.append({"id": h, "time": t, "message": msg, "undoable": bool(parents.strip())})
+        return out
+
+    def _commit_id(self, c: str) -> str:
+        r = _git(self.root, "rev-parse", "--verify", "--quiet", f"{c}^{{commit}}")
+        if r.returncode != 0 or not re.fullmatch(r"[0-9a-fA-F]{4,40}", c):
+            raise ProjectError(f"no version {c}")
+        return r.stdout.strip()
+
+    def _subject(self, full: str) -> str:
+        return _git(self.root, "log", "-1", "--pretty=%s", full).stdout.strip()
+
+    def show(self, c: str) -> dict[str, Any]:
+        """What one version changed: its files (lines added and removed) and the diff."""
+        full = self._commit_id(c)
+        stat = _git(self.root, "show", "--numstat", "--format=", full).stdout
+        files = []
+        for ln in stat.splitlines():
+            parts = ln.split("\t", 2)
+            if len(parts) == 3:
+                files.append({"path": parts[2], "added": parts[0], "removed": parts[1]})
+        diff = _git(self.root, "show", "--format=", "-U3", full).stdout
+        parent = _git(self.root, "rev-parse", "--verify", "--quiet", f"{full}^").returncode == 0
+        return {
+            "id": full[:7],
+            "message": self._subject(full),
+            "files": files,
+            "diff": diff[:200000],
+            "undoable": parent,
+        }
+
+    def undo(self, c: str) -> str | None:
+        """Undo one version's change, keeping everything since (a new commit). Uncommitted
+        work is saved first. If later changes touch the same lines, nothing changes."""
+        full = self._commit_id(c)
+        if _git(self.root, "rev-parse", "--verify", "--quiet", f"{full}^").returncode != 0:
+            raise ProjectError("this is where the project began: restore to a later version instead")
+        subject = self._subject(full)
+        self.commit("Save point before undo")
+        r = _git(self.root, "revert", "--no-edit", full)
+        if r.returncode != 0:
+            _git(self.root, "revert", "--abort")
+            raise Conflict(
+                "later changes touch the same lines, so this one cannot be undone on its own; "
+                "undo those first, or restore the paper to a version before it"
+            )
+        # undoing an undo puts the change back: say so
+        said = f"Redo: {subject[6:]}" if subject.startswith("Undo: ") else f"Undo: {subject}"
+        _git(self.root, "commit", "--amend", "-q", "-m", said)
+        return _git(self.root, "rev-parse", "--short", "HEAD").stdout.strip()
+
+    def restore(self, c: str) -> tuple[str | None, list[str]]:
+        """The paper as it was at a version, as a new commit (itself undoable). Uncommitted
+        work is saved first. Returns the new commit and the versions it rolled back."""
+        full = self._commit_id(c)
+        self.commit("Save point before restore")
+        later = _git(self.root, "rev-list", f"{full}..HEAD").stdout.split()
+        then = set(_git(self.root, "ls-tree", "-r", "--name-only", full).stdout.splitlines())
+        now = set(_git(self.root, "ls-files").stdout.splitlines())
+        _git(self.root, "checkout", full, "--", ".")
+        for gone in sorted(now - then):
+            _git(self.root, "rm", "-q", "--", gone)
+        head = self.commit(f"Restore to {full[:7]} ({self._subject(full)[:60]})")
+        return head, later
 
     # ---- annotations and proposals ---------------------------------------------
 

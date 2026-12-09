@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, type InboxItem, type OutlineRow, type PdfBox, type Proposal } from "../api";
+import { api, type Commit, type InboxItem, type OutlineRow, type PdfBox, type Proposal } from "../api";
 import { buildAnnotations, type PressContext } from "../annotate";
 import ActionPanel, { laneOf, type ActionPanelHandle, type Lane } from "../components/ActionPanel";
 import CompileProblems from "../components/CompileProblems";
@@ -16,7 +16,8 @@ import { VoiceSession, type Result } from "../voice";
 type View = "both" | "tex" | "pdf";
 
 // spoken one-word commands for the review queue
-const COMMANDS: Record<string, "accept" | "dismiss" | "skip" | "why"> = {
+const COMMANDS: Record<string, "accept" | "dismiss" | "skip" | "why" | "undo"> = {
+  undo: "undo", "undo that": "undo", "undo it": "undo", "take that back": "undo",
   next: "accept", accept: "accept", yes: "accept", done: "accept", "accept it": "accept",
   skip: "skip", later: "skip", "skip it": "skip",
   dismiss: "dismiss", no: "dismiss", reject: "dismiss", "dismiss it": "dismiss",
@@ -42,6 +43,14 @@ export default function WritePage() {
   const [side, setSide] = useState<"heard" | "inbox">("heard");
   const [outline, setOutline] = useState<OutlineRow[]>([]);
   const [showLog, setShowLog] = useState(false);
+  // the newest version, for "Undo" (button and spoken)
+  const [last, setLast] = useState<Commit | null>(null);
+  useEffect(() => {
+    if (!ed.project) return;
+    api.history(ed.project.name).then((h) => setLast(h[0] && h[0].undoable ? h[0] : null), () => setLast(null));
+  }, [ed.project, ed.proposals, ed.changes, ed.pdfVersion]);
+  const lastRef = useRef<Commit | null>(null);
+  lastRef.current = last;
   // the review queue, seen from the page: the current item (shown in place in the
   // source) and the open ones (dots in the PDF margin)
   const actions = useRef<ActionPanelHandle>(null);
@@ -97,6 +106,12 @@ export default function WritePage() {
     // a one-word remark steers the review queue instead of asking for an edit
     const word = r.text.toLowerCase().replace(/[^a-z ]/g, "").trim();
     const command = COMMANDS[word];
+    if (command === "undo") {
+      const l = lastRef.current;
+      const ok = l ? await e.rollback({ version: l.id }) : false;
+      e.updateRemark(r.utteranceId, { text: r.text, status: l ? (ok ? `undone: ${l.message}` : "could not undo") : "nothing to undo" });
+      return;
+    }
     if (command && actions.current) {
       const a = actions.current;
       let said = "";
@@ -297,6 +312,13 @@ export default function WritePage() {
         <span className="muted">{ed.path}{ed.dirty ? " •" : ""}</span>
         <button onClick={() => ed.save()} disabled={!ed.dirty}>Save</button>
         <button onClick={() => ed.compile()} disabled={ed.compiling}>{ed.compiling ? "Compiling…" : "Compile"}</button>
+        <button
+          disabled={!last}
+          title={last ? `Undo the last change: ${last.message} (or say "undo"); Versions has the whole history` : "nothing to undo"}
+          onClick={() => last && ed.rollback({ version: last.id })}
+        >
+          Undo
+        </button>
         {ed.lastCompile && (
           <button
             className={`log-button ${ed.lastCompile.ok ? "" : "bad"}`}

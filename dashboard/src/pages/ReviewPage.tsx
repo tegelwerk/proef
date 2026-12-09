@@ -8,7 +8,7 @@ import ParaDiff, { isRegion, regionText } from "../components/ParaDiff";
 import { useEditor } from "../state";
 import { usageText } from "../usage";
 
-const SHOW = ["pending", "note", "error", "failed", "accepted", "rejected", "resolved"] as const;
+const SHOW = ["pending", "note", "error", "failed", "accepted", "rejected", "resolved", "undone"] as const;
 
 export default function ReviewPage({ lane }: { lane: Lane }) {
   const ed = useEditor();
@@ -98,7 +98,19 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
               <button onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.reject(p.id); }}>Reject</button>
             </div>
           )}
-          {p.commit && <div className="muted small">commit {p.commit}</div>}
+          {p.commit && (
+            <div className="muted small">
+              commit {p.commit}
+              {p.status === "accepted" && (
+                <>
+                  {" · "}
+                  <button className="link small" onClick={() => ed.rollback({ proposal: p.id })} title="reverse this change; everything since stays">
+                    undo this edit
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </article>
       ))}
     </Paper>
