@@ -16,9 +16,10 @@ from pydantic import BaseModel
 
 from . import compile as tex
 from . import context as ctx
-from . import inbox
+from . import ctxconfig, inbox
 from . import proposals as props
 from . import regions as rg
+from . import summaries as sm
 from .llm import LLMError, MockLLM, RouterLLM
 from .llm import load as load_llm
 from .projects import Conflict, Project, ProjectError, ProjectStore
@@ -140,9 +141,63 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         except ProjectError as e:
             raise HTTPException(404, str(e)) from e
 
+    def summarizer(p: Any) -> Any:
+        """The model that writes summaries: glossy-context.yaml summaries.model if the
+        router has that alias, else the router's choice (summary_alias, fast, default)."""
+        f = getattr(model, "summary_completer", None)
+        if f is None:
+            return None
+        want = ctxconfig.load(p)["summaries"]["model"]
+        if want and want in getattr(model, "aliases", []) and f() is not None:
+            return model.completer(want)
+        return f()
+
+    def refresh_summaries(p: Any) -> None:
+        """Summaries catch up in the background when a section changed."""
+        if sm.needs_refresh(p):
+            sm.refresh_later(p, summarizer(p))
+
     @app.post("/projects/{name}/compile", dependencies=[Depends(auth)])
     def compile_(name: str) -> dict[str, Any]:
-        return tex.compile_project(project(name))
+        p = project(name)
+        out = tex.compile_project(p)
+        refresh_summaries(p)
+        return out
+
+    @app.get("/projects/{name}/context-config", dependencies=[Depends(auth)])
+    def context_config(name: str) -> dict[str, Any]:
+        p = project(name)
+        return {
+            "file": ctxconfig.CONFIG_FILE,
+            "exists": (p.root / ctxconfig.CONFIG_FILE).exists(),
+            "config": ctxconfig.load(p),
+            "defaults": ctxconfig.DEFAULTS,
+            "ranges": {f"{g}.{k}": list(r) for (g, k), r in ctxconfig.RANGES.items()},
+            "aliases": list(getattr(model, "aliases", [])),
+            "problems": ctxconfig.problems(p),
+        }
+
+    @app.put("/projects/{name}/context-config", dependencies=[Depends(auth)])
+    def save_context_config(name: str, body: dict[str, Any]) -> dict[str, Any]:
+        p = project(name)
+        cfg = ctxconfig.save(p, body.get("config", body))
+        refresh_summaries(p)
+        return {"config": cfg, "problems": ctxconfig.problems(p)}
+
+    @app.get("/projects/{name}/summaries", dependencies=[Depends(auth)])
+    def summaries_state(name: str) -> dict[str, Any]:
+        return sm.state(project(name))
+
+    @app.post("/projects/{name}/summaries/refresh", dependencies=[Depends(auth)])
+    def summaries_refresh(name: str, wait: bool = False) -> dict[str, Any]:
+        p = project(name)
+        complete = summarizer(p)
+        if complete is None:
+            raise HTTPException(400, "the mock model writes no summaries: start with --router")
+        if wait:
+            return sm.refresh(p, complete)
+        sm.refresh_later(p, complete)
+        return sm.state(p)
 
     @app.get("/projects/{name}/pdf", dependencies=[Depends(auth)])
     def pdf(name: str) -> FileResponse:
@@ -173,9 +228,9 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         # routing a remark that names no place is a small call: a "fast" alias if there is one
         aliases = getattr(model, "aliases", [])
         route = model.completer("fast") if "fast" in aliases and body.model != "fast" else None
-        made = props.propose_all(
-            p, body.annotations, complete, body.model or model.default, settings.context_lines, paper, route
-        )
+        lines = ctxconfig.load(p)["source_window"]["lines"]
+        made = props.propose_all(p, body.annotations, complete, body.model or model.default, lines, paper, route)
+        refresh_summaries(p)
         return {"proposals": made}
 
     @app.get("/projects/{name}/inbox", dependencies=[Depends(auth)])
@@ -235,7 +290,9 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             "style_file": ctx.STYLE_FILE if (p.root / ctx.STYLE_FILE).exists() else None,
             "style": c.style,
             "paper": c.paper,
+            "map": ctx.paper_map(p),
             "decisions": c.decisions,
+            "summaries": sm.state(p),
             "prompt_caching": c.cache,
             "characters": len(c.style) + len(c.paper) + len(c.decisions),
         }
@@ -247,7 +304,10 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     @app.post("/projects/{name}/proposals/{pid}/accept", dependencies=[Depends(auth)])
     def accept(name: str, pid: str) -> dict[str, Any]:
         try:
-            return props.accept(project(name), pid)
+            p = project(name)
+            out = props.accept(p, pid)
+            refresh_summaries(p)
+            return out
         except KeyError as e:
             raise HTTPException(404, f"no proposal {pid}") from e
         except Conflict as e:

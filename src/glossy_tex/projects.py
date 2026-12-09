@@ -213,6 +213,10 @@ class ProjectStore:
             from .context import DEFAULT_STYLE
 
             (d / "glossy-style.md").write_text(DEFAULT_STYLE)
+        if not (d / "glossy-context.yaml").exists():
+            from .ctxconfig import DEFAULTS, render
+
+            (d / "glossy-context.yaml").write_text(render(DEFAULTS))
         (d / ".gitignore").write_text(".build/\n.glossy-tex/*\n!.glossy-tex/project.json\n")
         if shutil.which("git"):
             _git(d, "init", "-q")

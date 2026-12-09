@@ -1,0 +1,139 @@
+"""How much of the paper the model sees with each request: ``glossy-context.yaml``.
+
+An ordinary file of the paper, next to ``glossy-style.md``: edit it in the
+editor or in Log → Context, and it is versioned with the paper. Missing keys
+take their defaults; values out of range are clamped, unknown keys ignored.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+import yaml
+
+from .projects import Project
+
+CONFIG_FILE = "glossy-context.yaml"
+
+# name: (default, minimum, maximum) for numbers; booleans and strings have no range
+DEFAULTS: dict[str, dict[str, Any]] = {
+    "house_style": {"enabled": True},
+    "map": {"enabled": True, "max_chars": 16000},
+    "summaries": {"enabled": True, "model": "", "section_words": 90, "paper_words": 220},
+    "focus": {"enabled": True, "around_chars": 12000},
+    "source_window": {"lines": 6},
+    "regions": {"context_chars": 800},
+    "decisions": {"count": 8},
+    "inbox": {"material_chars": 360000},
+}
+RANGES: dict[tuple[str, str], tuple[int, int]] = {
+    ("map", "max_chars"): (0, 200000),
+    ("summaries", "section_words"): (20, 400),
+    ("summaries", "paper_words"): (50, 1000),
+    ("focus", "around_chars"): (500, 200000),
+    ("source_window", "lines"): (1, 200),
+    ("regions", "context_chars"): (0, 20000),
+    ("decisions", "count"): (0, 50),
+    ("inbox", "material_chars"): (1000, 2000000),
+}
+
+TEMPLATE = """# What the model is told about this paper with each request (GLOSSY TeX).
+# Edit here or in Log -> Context. Missing keys take their defaults.
+
+house_style:
+  enabled: {house_style[enabled]}        # send glossy-style.md
+
+map:
+  enabled: {map[enabled]}        # outline, figures, equations, macros, bibliography
+  max_chars: {map[max_chars]}     # the bibliography is cut first
+
+summaries:
+  enabled: {summaries[enabled]}        # a summary of the paper and of each section
+  model: "{summaries[model]}"              # router alias that writes them (empty: the router's choice)
+  section_words: {summaries[section_words]}
+  paper_words: {summaries[paper_words]}
+
+focus:
+  enabled: {focus[enabled]}        # name the passage's section and send its text, passage marked
+  around_chars: {focus[around_chars]}  # a longer section sends the paragraphs around the passage
+
+source_window:
+  lines: {source_window[lines]}             # numbered source lines either side of a passage (edits come from these)
+
+regions:
+  context_chars: {regions[context_chars]}     # text before and after a section or region being rewritten
+
+decisions:
+  count: {decisions[count]}             # recent accepted or rejected edits the model sees
+
+inbox:
+  material_chars: {inbox[material_chars]}  # longer Inbox material is condensed first
+"""
+
+
+def _coerce(group: str, key: str, value: Any, default: Any) -> Any:
+    if isinstance(default, bool):
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
+    if isinstance(default, int):
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return default
+        lo, hi = RANGES.get((group, key), (n, n))
+        return max(lo, min(hi, n))
+    return "" if value is None else str(value).strip()
+
+
+def normalise(data: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    out = copy.deepcopy(DEFAULTS)
+    for group, keys in (data or {}).items():
+        if group not in out or not isinstance(keys, dict):
+            continue
+        for key, value in keys.items():
+            if key in out[group]:
+                out[group][key] = _coerce(group, key, value, DEFAULTS[group][key])
+    return out
+
+
+def load(p: Project) -> dict[str, dict[str, Any]]:
+    f = p.root / CONFIG_FILE
+    if not f.is_file():
+        return copy.deepcopy(DEFAULTS)
+    try:
+        return normalise(yaml.safe_load(f.read_text()) or {})
+    except yaml.YAMLError:
+        return copy.deepcopy(DEFAULTS)
+
+
+def render(cfg: dict[str, dict[str, Any]]) -> str:
+    def fmt(v: Any) -> Any:
+        return str(v).lower() if isinstance(v, bool) else v
+
+    return TEMPLATE.format(**{g: {k: fmt(v) for k, v in keys.items()} for g, keys in cfg.items()})
+
+
+def save(p: Project, data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    cfg = normalise(data)
+    (p.root / CONFIG_FILE).write_text(render(cfg))
+    return cfg
+
+
+def problems(p: Project) -> list[str]:
+    """What is wrong with the file as written (it still loads, with defaults)."""
+    f = p.root / CONFIG_FILE
+    if not f.is_file():
+        return []
+    try:
+        data = yaml.safe_load(f.read_text()) or {}
+    except yaml.YAMLError as e:
+        return [f"{CONFIG_FILE} is not valid YAML, so the defaults are used: {e}"]
+    out = []
+    for group, keys in data.items() if isinstance(data, dict) else []:
+        if group not in DEFAULTS:
+            out.append(f"unknown section {group!r}")
+        elif isinstance(keys, dict):
+            out += [f"unknown key {group}.{k}" for k in keys if k not in DEFAULTS[group]]
+    return out

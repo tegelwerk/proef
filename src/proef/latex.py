@@ -560,6 +560,7 @@ class PaperContext:
     decisions: str = ""
     cache: bool = True
     material: str = ""  # outside text the author supplied for this request (cached on its own)
+    focus: str = ""  # where this request's passage sits, with the text around it (not cached)
 
 
 def system_message(ctx: PaperContext | None, base: str = SYSTEM) -> dict[str, Any]:
@@ -585,6 +586,8 @@ def system_message(ctx: PaperContext | None, base: str = SYSTEM) -> dict[str, An
         blocks.append({"type": "text", "text": head + ctx.material.strip()})
         if ctx.cache:
             blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    if ctx.focus.strip():
+        blocks.append({"type": "text", "text": ctx.focus.strip()})
     if ctx.decisions.strip():
         blocks.append(
             {

@@ -150,3 +150,19 @@ mark.word-add { background: #abefc6; color: #05603a; text-decoration: underline;
 .paradiff .para.same { color: #667085; }
 .paradiff .para.empty { background: #f9fafb; }
 .paradiff .fold { grid-column: 1 / -1; border: none; background: #f2f4f7; border-radius: 4px; color: #475467; cursor: pointer; font-size: 12px; padding: 2px 6px; text-align: left; }
+
+/* ---- summaries (Log → Context) ---------------------------------------------------- */
+.summaries { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.summary { border: 1px solid var(--rule); border-radius: 6px; padding: 6px 10px; background: white; font-size: 13px; line-height: 1.45; }
+.summary .warn { margin-left: 6px; }
+
+/* ---- context settings (Log → Context) ----------------------------------------------- */
+.ctx-settings { border: 1px solid var(--rule); border-radius: 8px; padding: 6px 10px; background: white; margin-bottom: 10px; }
+.ctx-row { display: grid; grid-template-columns: 260px 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid #f2f4f7; align-items: center; }
+.ctx-inputs { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; align-items: center; }
+.ctx-inputs input[type="number"] { width: 90px; padding: 2px 4px; border: 1px solid var(--rule); border-radius: 4px; background: white; color: var(--ink); }
+.ctx-inputs select { padding: 2px 4px; border: 1px solid var(--rule); border-radius: 4px; background: white; color: var(--ink); }
+.ctx-actions { display: flex; gap: 8px; align-items: center; padding-top: 8px; }
+.ctx-actions button { padding: 4px 12px; border: 1px solid var(--rule); border-radius: 6px; background: white; color: var(--ink); cursor: pointer; font-size: 13px; }
+.ctx-actions button:first-child:not(:disabled) { background: var(--accent); border-color: var(--accent); color: white; }
+.ctx-actions button:disabled { opacity: 0.5; cursor: default; }

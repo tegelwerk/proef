@@ -107,6 +107,9 @@ class MockLLM:
     def describe(self) -> dict[str, Any]:
         return {"mock": True, "default": "mock", "aliases": [{"alias": "mock", "model": "none (no edits proposed)"}]}
 
+    def summary_completer(self) -> None:
+        return None  # the mock writes no summaries
+
     def completer(self, alias: str | None = None) -> Completer:
         def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> tuple[str, dict[str, Any]]:
             said = str(messages[-1]["content"]).split("\n", 1)[0]
@@ -152,6 +155,11 @@ class RouterLLM:
             for m in self.config["model_list"]
         ]
         return {"mock": False, "default": self.default, "aliases": rows, "prompt_caching": self.caching}
+
+    def summary_completer(self) -> Completer:
+        """Section and paper summaries: the router's summary_alias, else fast, else the default."""
+        alias = self.config.get("summary_alias") or ("fast" if "fast" in self.aliases else self.default)
+        return self.completer(alias)
 
     def completer(self, alias: str | None = None) -> Completer:
         name = alias or self.default

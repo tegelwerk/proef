@@ -5,7 +5,7 @@ stay on this machine and are never committed with the paper. Each has a short
 spoken name ("inbox 1", "inbox 2"), used in remarks ("summarize inbox 2 into
 the introduction"), or is pointed at by clicking it while talking.
 
-Material up to MATERIAL_CHARS goes to the model whole. Longer material is
+Material up to inbox.material_chars (glossy-context.yaml) goes to the model whole. Longer material is
 condensed first, part by part, into notes that keep numbers, methods, findings
 and citations; the digest is kept next to the item and reused.
 """
@@ -14,14 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import time
 from typing import Any
 
 from .projects import META, Project
 
-MATERIAL_CHARS = int(os.environ.get("GLOSSY_TEX_MATERIAL_CHARS", "360000"))  # about 100k tokens
+MATERIAL_CHARS = 360000  # default (about 100k tokens); glossy-context.yaml inbox.material_chars
 CHUNK_CHARS = 60000
 
 
@@ -118,8 +117,11 @@ plain text in short paragraphs or bullet lines; no preamble."""
 def material(p: Project, item_id: str, complete: Any = None) -> tuple[str, dict[str, Any]]:
     """The text the model gets for an item: whole, or its digest when too long."""
     row, text = get(p, item_id)
-    if len(text) <= MATERIAL_CHARS or complete is None:
-        return text[:MATERIAL_CHARS], {"digest": False}
+    from .ctxconfig import load as load_config
+
+    limit = int(load_config(p)["inbox"]["material_chars"])
+    if len(text) <= limit or complete is None:
+        return text[:limit], {"digest": False}
     key = hashlib.sha1(text.encode()).hexdigest()[:12]
     cached = _dir(p) / f"{item_id}.digest-{key}.txt"
     if cached.exists():

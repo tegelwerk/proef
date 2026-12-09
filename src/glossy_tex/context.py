@@ -176,7 +176,7 @@ _cache: dict[str, tuple[tuple[Any, ...], str]] = {}
 _lock = threading.Lock()
 
 
-def paper_map(p: Project) -> str:
+def paper_map(p: Project, limit: int = MAP_LIMIT) -> str:
     files = document_order(p)
     bibs = sorted(
         str(f.relative_to(p.root))
@@ -184,20 +184,22 @@ def paper_map(p: Project) -> str:
         if not any(x.startswith(".") for x in f.relative_to(p.root).parts)
     )
     aux = sorted(p.build.glob("*.aux"))
-    key = tuple((r, (p.root / r).stat().st_mtime) for r in files + bibs) + tuple(
-        (str(a), a.stat().st_mtime) for a in aux
+    key = (
+        (limit,)
+        + tuple((r, (p.root / r).stat().st_mtime) for r in files + bibs)
+        + tuple((str(a), a.stat().st_mtime) for a in aux)
     )
     with _lock:
         hit = _cache.get(str(p.root))
         if hit and hit[0] == key:
             return hit[1]
-    text = _build_map(p, files, bibs)
+    text = _build_map(p, files, bibs, limit)
     with _lock:
         _cache[str(p.root)] = (key, text)
     return text
 
 
-def _build_map(p: Project, files: list[str], bibs: list[str]) -> str:
+def _build_map(p: Project, files: list[str], bibs: list[str], limit: int = MAP_LIMIT) -> str:
     nums = _numbers(p)
     title = abstract = ""
     outline: list[str] = []
@@ -275,7 +277,7 @@ def _build_map(p: Project, files: list[str], bibs: list[str]) -> str:
         bib_rows += _bib_entries((p.root / b).read_text(errors="replace"))
     head = "\n\n".join(parts)
     if bib_rows:
-        room = MAP_LIMIT - len(head) - 200
+        room = limit - len(head) - 200
         shown, size = [], 0
         for r in bib_rows:
             if size + len(r) + 3 > room:
@@ -288,7 +290,7 @@ def _build_map(p: Project, files: list[str], bibs: list[str]) -> str:
             + "\n".join(f"- {r}" for r in shown)
             + more
         )
-    return head[:MAP_LIMIT]
+    return head[:limit]
 
 
 def style(p: Project) -> str:
@@ -311,4 +313,19 @@ def decisions(p: Project, n: int = 8) -> str:
 
 
 def paper_context(p: Project, cache: bool = True) -> lx.PaperContext:
-    return lx.PaperContext(style=style(p), paper=paper_map(p), decisions=decisions(p), cache=cache)
+    """The layers glossy-context.yaml asks for."""
+    from . import ctxconfig, summaries
+
+    cfg = ctxconfig.load(p)
+    parts = []
+    if cfg["map"]["enabled"] and cfg["map"]["max_chars"]:
+        parts.append(paper_map(p, cfg["map"]["max_chars"]))
+    if cfg["summaries"]["enabled"]:
+        # the summaries change only when a section does, so they share the map's cache block
+        parts.append(summaries.render(p))
+    return lx.PaperContext(
+        style=style(p) if cfg["house_style"]["enabled"] else "",
+        paper="\n\n".join(x for x in parts if x),
+        decisions=decisions(p, cfg["decisions"]["count"]) if cfg["decisions"]["count"] else "",
+        cache=cache,
+    )

@@ -179,9 +179,10 @@ class Paper:
             b -= 1
         return a, b
 
-    def section(self, h: Heading) -> Region:
-        """The body of a section, up to the next heading of the same or a higher
-        level (or the bibliography, the appendix, the end of the document)."""
+    def slices(self, h: Heading) -> list[tuple[str, int, int]]:
+        """The body of a section as (file, start, end) pieces in reading order, up to the
+        next heading of the same or a higher level (or the bibliography, the appendix,
+        the end of the document)."""
         k = self.headings.index(h)
         ends = [(x.seg, x.start) for x in self.headings[k + 1 :] if x.depth <= h.depth]
         ends += [s for s in self.stops if s > (h.seg, h.start)]
@@ -194,6 +195,11 @@ class Paper:
             s, e = self._trim(rel, s, e)
             if e > s and self.masked[rel][s:e].strip():
                 slices.append((rel, s, e))
+        return slices
+
+    def section(self, h: Heading) -> Region:
+        """The body of a section, in one file."""
+        slices = self.slices(h)
         name = f"section {h.number} {h.title}".replace("  ", " ") if h.number else f"section “{h.title}”"
         if not slices:
             return Region(h.file, h.after, h.after, name, ["the section is empty"])
@@ -480,11 +486,12 @@ def messages(
     said: str,
     material_names: list[str],
     paper: lx.PaperContext | None,
+    around: int = 800,
 ) -> list[dict[str, Any]]:
     a, b = region.start, region.end
     body = src[a:b]
-    before = src[max(0, a - 800) : a]
-    after = src[b : b + 800]
+    before = src[max(0, a - around) : a]
+    after = src[b : b + around]
     words = len(body.split())
     lines = [f"What they said: {said!r}"]
     if where == "replace":
@@ -552,7 +559,10 @@ def propose_region(
             f"{region.label} is too long to {op} in one reply ({words} words); name a subsection or a paragraph instead"
         )
         return part
-    msgs = messages(src, region, where, op, said, material_names, paper)
+    from .ctxconfig import load as load_config
+
+    around = int(load_config(p)["regions"]["context_chars"])
+    msgs = messages(src, region, where, op, said, material_names, paper, around)
     calls_before = len(getattr(complete, "calls", []))
     try:
         reply = call(complete, msgs, budget)

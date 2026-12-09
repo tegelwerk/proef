@@ -52,10 +52,30 @@ export type Proposal = {
 };
 export type InboxItem = { id: string; n: number; name: string; title: string; origin: string; chars: number; words: number; created: number };
 export type OutlineRow = { key: string; label: string; file: string; start: number; end: number; line_start: number; line_end: number; words: number };
+export type SummaryState = {
+  paper: string;
+  paper_status: "current" | "stale" | "missing";
+  sections: { label: string; summary: string; status: "current" | "stale" | "missing" }[];
+  running: boolean;
+  error: string | null;
+  updated: number | null;
+};
+export type ContextConfig = Record<string, Record<string, boolean | number | string>>;
+export type ContextConfigView = {
+  file: string;
+  exists: boolean;
+  config: ContextConfig;
+  defaults: ContextConfig;
+  ranges: Record<string, [number, number]>;
+  aliases: string[];
+  problems: string[];
+};
 export type PaperContextView = {
   style_file: string | null;
   style: string;
-  paper: string;
+  paper: string; // map and summaries, as sent
+  map: string;
+  summaries: SummaryState;
   decisions: string;
   prompt_caching: boolean;
   characters: number;
@@ -114,6 +134,11 @@ export const api = {
     call<{ proposals: Proposal[] }>("POST", `${P(name)}/annotations`, { annotations, model: model || null }),
   proposals: (name: string) => call<Proposal[]>("GET", `${P(name)}/proposals`),
   context: (name: string) => call<PaperContextView>("GET", `${P(name)}/context`),
+  summaries: (name: string) => call<SummaryState>("GET", `${P(name)}/summaries`),
+  contextConfig: (name: string) => call<ContextConfigView>("GET", `${P(name)}/context-config`),
+  saveContextConfig: (name: string, config: ContextConfig) =>
+    call<{ config: ContextConfig; problems: string[] }>("PUT", `${P(name)}/context-config`, { config }),
+  refreshSummaries: (name: string) => call<SummaryState>("POST", `${P(name)}/summaries/refresh`),
   accept: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/accept`),
   reject: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/reject`),
   history: (name: string) => call<Commit[]>("GET", `${P(name)}/history`),

@@ -25,6 +25,7 @@ is written and committed.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import re
 import time
@@ -36,6 +37,7 @@ from glossy import latex as lx
 
 from . import inbox
 from . import regions as rg
+from . import summaries as sm
 from .llm import Complete
 from .projects import Conflict, Project, version_of
 
@@ -96,6 +98,12 @@ def _requests(p: Project, ann: dict[str, Any]) -> list[tuple[lx.Request | None, 
         for req in lx.requests_from_annotations([one]):
             out.append((req, None, None))
     return out
+
+
+def _focused(paper: lx.PaperContext | None, focus: str) -> lx.PaperContext | None:
+    if not focus:
+        return paper
+    return dataclasses.replace(paper or lx.PaperContext(), focus=focus)
 
 
 def _targets(ann: dict[str, Any]) -> list[dict[str, Any]]:
@@ -211,6 +219,7 @@ def propose_all(
             whole = lx.combined_span(read(f), [it.span for it in items])
             marked = rg.region_for_span(whole, p, "the marked text")
             where = rg.detect_where(said, op)
+            paper_g = _focused(paper_g, sm.focus(p, marked.file, marked.start, marked.end))
             rec["kind"] = "region"
             parts.append(
                 rg.propose_region(
@@ -230,7 +239,9 @@ def propose_all(
                 src = read(f)
                 items.sort(key=lambda it: it.span.start)
                 calls_before = len(getattr(complete, "calls", []))
-                prop = lx.propose_multi(src, items, complete, context=context, utterance=utter, paper=paper)
+                a, b = min(it.span.start for it in items), max(it.span.end for it in items)
+                paper_f = _focused(paper_g, sm.focus(p, p.rel(f), a, b))
+                prop = lx.propose_multi(src, items, complete, context=context, utterance=utter, paper=paper_f)
                 usage = (
                     (getattr(complete, "calls", []) or [None])[-1]
                     if len(getattr(complete, "calls", [])) > calls_before
@@ -274,6 +285,9 @@ def propose_all(
                 continue
             rec["kind"] = "region"
             op = op or ("draft" if where != "replace" else "edit")
+            if not region.label.startswith(("section", "the abstract")):
+                # a paragraph or an insertion point: the rest of its section is context
+                paper_g = _focused(paper_g, sm.focus(p, region.file, region.start, region.end))
             parts.append(rg.propose_region(p, region, where, op, said, complete, paper_g, mat_names, mat_chars))
         if not parts:
             rec["error"] = "; ".join(problems) or "nothing to edit"

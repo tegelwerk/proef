@@ -224,10 +224,10 @@ def test_output_budget_scales_and_huge_regions_are_refused(env, monkeypatch):
 
 
 def test_long_material_is_digested_once(env, monkeypatch):
-    monkeypatch.setattr(inbox, "MATERIAL_CHARS", 1000)
     monkeypatch.setattr(inbox, "CHUNK_CHARS", 800)
     llm = RegionLLM({"inbox 1": "<text>Summary.</text>"})
     c, p = env(llm)
+    c.put("/projects/paper/context-config", json={"config": {"inbox": {"material_chars": 1000}}})
     c.post("/projects/paper/inbox", json={"text": "word " * 600})
     c.post(
         "/projects/paper/annotations",
