@@ -70,6 +70,10 @@ class InboxItem(BaseModel):
     origin: str = "pasted"
 
 
+class PdfPlaces(BaseModel):
+    points: list[dict[str, Any]]  # {id, path, line}
+
+
 class SweepRequest(BaseModel):
     follow_ups: bool = True
     rules: bool = True
@@ -371,6 +375,19 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             return tex.source_to_pdf(project(name), body.path, body.line, body.column)
         except ProjectError as e:
             raise HTTPException(404, str(e)) from e
+
+    @app.post("/projects/{name}/synctex/view-many", dependencies=[Depends(auth)])
+    def synctex_view_many(name: str, body: PdfPlaces) -> dict[str, Any]:
+        """The first PDF box of many source places at once (margin markers)."""
+        p = project(name)
+        out: dict[str, Any] = {}
+        for pt in body.points[:200]:
+            try:
+                boxes = tex.source_to_pdf(p, str(pt["path"]), int(pt.get("line") or 1), 0)
+            except (ProjectError, KeyError, ValueError):
+                boxes = []
+            out[str(pt.get("id"))] = boxes[0] if boxes else None
+        return out
 
     @app.post("/projects/{name}/annotations", dependencies=[Depends(auth)])
     def annotations(name: str, body: AnnotationBatch) -> dict[str, Any]:

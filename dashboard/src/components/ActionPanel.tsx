@@ -6,7 +6,7 @@
 // Keys, outside text fields: Tab accepts and goes to the next, Esc dismisses,
 // Shift+Tab skips. After a key, the source and PDF jump to the next item.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { Proposal } from "../api";
 import { useEditor } from "../state";
 import { usageText } from "../usage";
@@ -24,7 +24,18 @@ function order(a: Proposal, b: Proposal): number {
   return (a.file || "").localeCompare(b.file || "") || (a.line_start || 0) - (b.line_start || 0);
 }
 
-export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void }) {
+// what the page (voice commands, PDF markers) can do with the queue
+export type ActionPanelHandle = {
+  accept: () => boolean;
+  dismiss: () => boolean;
+  skip: () => boolean;
+  why: () => string;
+  focus: (id: string) => void;
+};
+
+type Props = { onGoTo: (p: Proposal) => void; onCurrent?: (p: Proposal | null, open: Proposal[]) => void };
+
+const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ onGoTo, onCurrent }, ref) {
   const ed = useEditor();
   const [skip, setSkip] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -32,6 +43,11 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
   const current = queue.length ? queue[skip % queue.length] : null;
   const group = current?.group ? queue.filter((p) => p.group === current.group && p.status === "pending") : [];
   const follow = useRef(false); // a key was used: show the next item in the source and PDF
+
+  useEffect(() => {
+    onCurrent?.(current, queue);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, queue]);
 
   useEffect(() => {
     if (follow.current && current) {
@@ -77,6 +93,38 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
     window.addEventListener("keydown", h, true);
     return () => window.removeEventListener("keydown", h, true);
   }, []);
+
+  useImperativeHandle(ref, () => ({
+    accept() {
+      if (!current || busy) return false;
+      follow.current = true;
+      decide(current.status === "note" ? ed.reject : ed.accept); // a flag's accept is "done"
+      return true;
+    },
+    dismiss() {
+      if (!current || busy) return false;
+      follow.current = true;
+      decide(ed.reject);
+      return true;
+    },
+    skip() {
+      if (queue.length < 2) return false;
+      follow.current = true;
+      setSkip((s) => s + 1);
+      return true;
+    },
+    why() {
+      if (!current) return "nothing open";
+      const parts = [current.note, current.warnings?.join("; "), current.source && `${current.source}, ${current.confidence || "medium"} confidence`];
+      return parts.filter(Boolean).join(" — ") || current.instruction;
+    },
+    focus(id: string) {
+      const k = queue.findIndex((p) => p.id === id);
+      if (k < 0) return;
+      follow.current = true;
+      setSkip(k);
+    },
+  }));
 
   if (!current) {
     const failed = ed.proposals.filter((p) => p.status === "failed" || p.status === "error").length;
@@ -153,4 +201,6 @@ export default function ActionPanel({ onGoTo }: { onGoTo: (p: Proposal) => void 
       </div>
     </div>
   );
-}
+});
+
+export default ActionPanel;

@@ -21,6 +21,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -165,9 +166,28 @@ class Project:
 
     def save_proposals(self, props: dict[str, dict[str, Any]]) -> None:
         p = self._metafile("proposals.json")
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(props, indent=1))
-        tmp.replace(p)
+        with self.lock():
+            tmp = p.with_suffix(f".{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(props, indent=1))
+            tmp.replace(p)
+
+    def lock(self) -> threading.RLock:
+        """One lock per project for read-modify-write of proposals: requests and
+        background jobs (summaries, repeats, rules, look-overs) all write them."""
+        return _LOCKS.setdefault(str(self.root.resolve()), threading.RLock())
+
+    def merge_proposals(self, recs: list[dict[str, Any]]) -> None:
+        """Add or replace records against the file as it is now, never a stale copy."""
+        if not recs:
+            return
+        with self.lock():
+            props = self.proposals()
+            for r in recs:
+                props[r["id"]] = r
+            self.save_proposals(props)
+
+
+_LOCKS: dict[str, threading.RLock] = {}
 
 
 class ProjectStore:

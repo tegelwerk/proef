@@ -154,6 +154,8 @@ export const api = {
   toSource: (name: string, page: number, x: number, y: number) =>
     call<SourceHit[]>("POST", `${P(name)}/synctex/edit`, { page, x, y }),
   toPdf: (name: string, path: string, line: number) => call<PdfBox[]>("POST", `${P(name)}/synctex/view`, { path, line }),
+  pdfPlaces: (name: string, points: { id: string; path: string; line: number }[]) =>
+    call<Record<string, PdfBox | null>>("POST", `${P(name)}/synctex/view-many`, { points }),
   annotate: (name: string, annotations: unknown[], model?: string) =>
     call<{ proposals: Proposal[] }>("POST", `${P(name)}/annotations`, { annotations, model: model || null }),
   proposals: (name: string) => call<Proposal[]>("GET", `${P(name)}/proposals`),

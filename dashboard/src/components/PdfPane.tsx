@@ -12,6 +12,8 @@ import { SurfaceSet, TextSurface, parseItem } from "@glossy/clients/text.js";
 import { findFigures, figureAt } from "@glossy/clients/pdffigures.js";
 import type { PdfBox, SourceHit } from "../api";
 
+export type PdfMarker = { id: string; page: number; y: number; kind: "edit" | "flag"; title: string; current: boolean };
+
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 const RFC3778 = "http://tools.ietf.org/rfc/rfc3778";
@@ -37,6 +39,8 @@ type Props = {
   logger: Logger | null;
   zoom: number;
   boxes: PdfBox[]; // synctex "show in PDF" boxes to flash
+  markers?: PdfMarker[]; // open items of the review queue, as dots in the margin
+  onMarker?: (id: string) => void;
   onJump: (page: number, x: number, y: number) => void;
   onStatus: (msg: string) => void;
 };
@@ -45,7 +49,7 @@ const fmt = (v: number) => +v.toFixed(2);
 const viewrect = (page: number, r: number[]) => ({ type: "FragmentSelector", conformsTo: RFC3778, value: `page=${page}&viewrect=${r.map(fmt).join(",")}` });
 const figLabel = (f: Figure) => (f.number ? `Figure ${f.number}` : "figure");
 
-const PdfPane = forwardRef<PdfPaneHandle, Props>(function PdfPane({ url, source, logger, zoom, boxes, onJump, onStatus }, ref) {
+const PdfPane = forwardRef<PdfPaneHandle, Props>(function PdfPane({ url, source, logger, zoom, boxes, markers, onMarker, onJump, onStatus }, ref) {
   const pagesEl = useRef<HTMLDivElement>(null);
   const set = useRef<InstanceType<typeof SurfaceSet> | null>(null);
   const pages = useRef(new Map<number, PageInfo>());
@@ -242,6 +246,30 @@ const PdfPane = forwardRef<PdfPaneHandle, Props>(function PdfPane({ url, source,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [logger, loaded]);
+
+  // Margin dots for the open items: read the paper, click a dot to take up that item.
+  const onMarkerRef = useRef(onMarker);
+  onMarkerRef.current = onMarker;
+  useEffect(() => {
+    if (!loaded || !markers?.length) return;
+    const els: HTMLDivElement[] = [];
+    for (const m of markers) {
+      const p = pages.current.get(m.page);
+      if (!p) continue;
+      const el = document.createElement("div");
+      el.className = `pdf-marker ${m.kind}${m.current ? " current" : ""}`;
+      el.title = m.title;
+      el.style.top = `${m.y * scale.current - 5}px`;
+      el.addEventListener("pointerdown", (e) => e.stopPropagation());
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onMarkerRef.current?.(m.id);
+      });
+      p.div.append(el);
+      els.push(el);
+    }
+    return () => els.forEach((e) => e.remove());
+  }, [markers, loaded]);
 
   // Flash the boxes SyncTeX gives for a source line, and scroll to the first.
   useEffect(() => {

@@ -538,9 +538,7 @@ def _check(p: Project, complete: Any, model: str, only_changed: bool) -> dict[st
                 )
                 n += 1
         done[f"{part.file}:{part.label}"] = _key(src[part.start : part.end], rules, cfg)
-    for rec in made:
-        props[rec["id"]] = rec
-    p.save_proposals(props)
+    p.merge_proposals(made)
     _done_file(p).write_text(json.dumps(done, indent=1))
     state = {"last": summary}
     (p.root / META / "rulecheck-last.json").write_text(json.dumps(state, indent=1))

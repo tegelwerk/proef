@@ -209,11 +209,7 @@ def suggest(p: Project, accepted: dict[str, Any], complete: Any = None, model: s
             )
         if len(made) >= int(cfg["max"]):
             break
-    if made:
-        props = p.proposals()
-        for r in made:
-            props[r["id"]] = r
-        p.save_proposals(props)
+    p.merge_proposals(made)
     return made
 
 

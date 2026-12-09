@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, type InboxItem, type OutlineRow, type PdfBox, type Proposal } from "../api";
 import { buildAnnotations, type PressContext } from "../annotate";
-import ActionPanel from "../components/ActionPanel";
+import ActionPanel, { type ActionPanelHandle } from "../components/ActionPanel";
+import type { InlineSuggestion } from "../components/SourceEditor";
+import type { PdfMarker } from "../components/PdfPane";
 import Inbox from "../components/Inbox";
 import CompileLog from "../components/CompileLog";
 import PdfPane, { type PdfPaneHandle } from "../components/PdfPane";
@@ -11,6 +13,14 @@ import { useEditor } from "../state";
 import { VoiceSession, type Result } from "../voice";
 
 type View = "both" | "tex" | "pdf";
+
+// spoken one-word commands for the review queue
+const COMMANDS: Record<string, "accept" | "dismiss" | "skip" | "why"> = {
+  next: "accept", accept: "accept", yes: "accept", done: "accept", "accept it": "accept",
+  skip: "skip", later: "skip", "skip it": "skip",
+  dismiss: "dismiss", no: "dismiss", reject: "dismiss", "dismiss it": "dismiss",
+  why: "why", "why that": "why", "why this": "why",
+};
 const VIEW_KEY = "glossy-tex-view";
 
 export default function WritePage() {
@@ -31,6 +41,12 @@ export default function WritePage() {
   const [side, setSide] = useState<"heard" | "inbox">("heard");
   const [outline, setOutline] = useState<OutlineRow[]>([]);
   const [showLog, setShowLog] = useState(false);
+  // the review queue, seen from the page: the current item (shown in place in the
+  // source) and the open ones (dots in the PDF margin)
+  const actions = useRef<ActionPanelHandle>(null);
+  const [current, setCurrent] = useState<Proposal | null>(null);
+  const [open, setOpen] = useState<Proposal[]>([]);
+  const [places, setPlaces] = useState<Record<string, PdfBox | null>>({});
   // source only, PDF only, or both side by side; remembered in this browser
   const [view, setViewState] = useState<View>(() => {
     try {
@@ -61,6 +77,20 @@ export default function WritePage() {
   const onResult = useCallback(async (r: Result) => {
     const e = edRef.current;
     if (!e.project) return;
+    // a one-word remark steers the review queue instead of asking for an edit
+    const word = r.text.toLowerCase().replace(/[^a-z ]/g, "").trim();
+    const command = COMMANDS[word];
+    if (command && actions.current) {
+      const a = actions.current;
+      let said = "";
+      if (command === "accept") said = a.accept() ? "accepted; next" : "nothing to accept";
+      else if (command === "dismiss") said = a.dismiss() ? "dismissed; next" : "nothing to dismiss";
+      else if (command === "skip") said = a.skip() ? "skipped" : "nothing else open";
+      else said = a.why();
+      e.updateRemark(r.utteranceId, { text: r.text, status: said });
+      if (command === "why") e.say(said);
+      return;
+    }
     const built = buildAnnotations(r, pdf.current);
     built.targets.forEach((t) => pdf.current?.markLinked(t));
     if (!built.annotations.length) {
@@ -145,6 +175,49 @@ export default function WritePage() {
     if (ed.jump.from !== undefined && ed.jump.to !== undefined) source.current?.select(ed.jump.from, ed.jump.to);
     else source.current?.goToLine(ed.jump.line);
   }, [ed.jump, ed.path]);
+
+  // the current item, in place in the source when it is in the open file
+  const suggestion = useMemo<InlineSuggestion | null>(() => {
+    if (!current || !ed.path || current.status !== "pending") return null;
+    const part = (current.parts || []).find((pt) => pt.file === ed.path) || (current.file === ed.path ? { edits: current.edits } : null);
+    if (!part) return null;
+    if (current.kind === "flag") {
+      const at = current.span ? ed.text.indexOf(current.span) : -1;
+      return at >= 0 && ed.text.indexOf(current.span!, at + 1) < 0 ? { from: at, to: at + current.span!.length, insert: null, flag: true } : null;
+    }
+    const e0 = part.edits?.[0];
+    if (!e0) return null;
+    const base = ed.text.indexOf(e0.old);
+    if (base < 0 || ed.text.indexOf(e0.old, base + 1) >= 0) return null;
+    let pre = 0;
+    while (pre < e0.old.length && pre < e0.new.length && e0.old[pre] === e0.new[pre]) pre++;
+    let suf = 0;
+    while (suf < e0.old.length - pre && suf < e0.new.length - pre && e0.old[e0.old.length - 1 - suf] === e0.new[e0.new.length - 1 - suf]) suf++;
+    return { from: base + pre, to: base + e0.old.length - suf, insert: e0.new.slice(pre, e0.new.length - suf) };
+  }, [current, ed.path, ed.text]);
+
+  // where the open items are in the PDF (one SyncTeX call for all of them)
+  const placeKey = open.filter((p) => p.file).map((p) => `${p.id}:${p.file}:${p.line_start}`).join("|");
+  useEffect(() => {
+    if (!project || !ed.pdfVersion || !placeKey) {
+      setPlaces({});
+      return;
+    }
+    const points = open.filter((p) => p.file).map((p) => ({ id: p.id, path: p.file!, line: p.line_start || 1 }));
+    const t = setTimeout(() => api.pdfPlaces(project.name, points).then(setPlaces, () => setPlaces({})), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, ed.pdfVersion, placeKey]);
+  const markers = useMemo<PdfMarker[]>(
+    () =>
+      open.flatMap((p) => {
+        const b = places[p.id];
+        return b
+          ? [{ id: p.id, page: b.page, y: b.y + b.h / 2, kind: p.kind === "flag" ? "flag" : "edit", title: p.instruction, current: p.id === current?.id } as PdfMarker]
+          : [];
+      }),
+    [open, places, current],
+  );
 
   // a failed compile opens its log
   useEffect(() => {
@@ -273,6 +346,7 @@ export default function WritePage() {
             onSave={() => ed.save()}
             onCompile={() => ed.compile()}
             onShowInPdf={toPdf}
+            suggestion={suggestion}
           />
         </section>
         <section className="pdf">
@@ -284,6 +358,8 @@ export default function WritePage() {
               logger={voice?.logger as never}
               zoom={zoom}
               boxes={boxes}
+              markers={markers}
+              onMarker={(id) => actions.current?.focus(id)}
               onJump={toSource}
               onStatus={setPdfStatus}
             />
@@ -295,7 +371,14 @@ export default function WritePage() {
       </div>
       {showLog && <CompileLog onClose={() => setShowLog(false)} />}
       <div className="bottom">
-        <ActionPanel onGoTo={goToProposal} />
+        <ActionPanel
+          ref={actions}
+          onGoTo={goToProposal}
+          onCurrent={(p, q) => {
+            setCurrent(p);
+            setOpen(q);
+          }}
+        />
         <div className="side-panel">
           <div className="tabs">
             <button className={side === "heard" ? "active" : ""} onClick={() => setSide("heard")}>Heard</button>

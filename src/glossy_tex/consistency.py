@@ -209,6 +209,11 @@ def plain(p: Project) -> list[dict[str, Any]]:
 
 def run_plain(p: Project) -> dict[str, Any]:
     """Plain checks: new flags in Review, and flags whose problem is gone resolved."""
+    with p.lock():
+        return _run_plain(p)
+
+
+def _run_plain(p: Project) -> dict[str, Any]:
     stats = rl.load_stats(p)
     active = [r for r in PLAIN if not rl.muted(p, r, stats)]
     paper = Paper(p)
@@ -288,6 +293,7 @@ def run_model(p: Project, complete: Any, model: str) -> dict[str, Any]:
         if r.get("rule_id") and r["status"] in ("pending", "rejected")
     }
     run_id = uuid.uuid4().hex[:6]
+    made: list[dict[str, Any]] = []
     for kind, quote, other, why in _FLAG.findall(reply)[: int(cfg["max_flags"])]:
         rid = f"consistency:{kind}"
         if rid not in want:
@@ -307,7 +313,7 @@ def run_model(p: Project, complete: Any, model: str) -> dict[str, Any]:
             why += f"; compare «{' '.join(other.split())[:120]}»{where}"
         rec = rl._suggestion(p, "flag", _rule(rid), rel, text, i, j, None, why, model, run_id)
         rec.update({"source": SOURCE, "confidence": "medium", "instruction": f"Consistency: {CHECKS[rid]}"})
-        props[rec["id"]] = rec
+        made.append(rec)
         summary["flags"] += 1
-    p.save_proposals(props)
+    p.merge_proposals(made)
     return summary

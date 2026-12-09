@@ -4,11 +4,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { basicSetup } from "codemirror";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from "@codemirror/view";
 import { StreamLanguage } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 
 export type SourceSelection = { from: number; to: number; text: string; line: number };
+
+// The current suggestion of the review queue, shown in place: the text it removes
+// struck through, the text it adds after it; a flag underlines its passage.
+export type InlineSuggestion = { from: number; to: number; insert: string | null; flag?: boolean };
 
 export type SourceEditorHandle = {
   selection: () => SourceSelection | null;
@@ -27,7 +31,47 @@ type Props = {
   onSave: () => void;
   onCompile: () => void;
   onShowInPdf: (line: number) => void;
+  suggestion?: InlineSuggestion | null;
 };
+
+class AddedText extends WidgetType {
+  constructor(readonly text: string) {
+    super();
+  }
+  eq(o: AddedText) {
+    return o.text === this.text;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-sugg-add";
+    el.textContent = this.text;
+    el.title = "suggested: Tab accepts, Esc dismisses";
+    return el;
+  }
+}
+
+const setSuggestion = StateEffect.define<InlineSuggestion | null>();
+const suggestionField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    deco = deco.map(tr.changes);
+    for (const e of tr.effects) {
+      if (!e.is(setSuggestion)) continue;
+      const s = e.value;
+      const n = tr.state.doc.length;
+      if (!s || s.from < 0 || s.to > n || s.from > s.to) {
+        deco = Decoration.none;
+        continue;
+      }
+      const parts = [];
+      if (s.to > s.from) parts.push(Decoration.mark({ class: s.flag ? "cm-sugg-flag" : "cm-sugg-del" }).range(s.from, s.to));
+      if (!s.flag && s.insert) parts.push(Decoration.widget({ widget: new AddedText(s.insert), side: 1 }).range(s.to));
+      deco = Decoration.set(parts, true);
+    }
+    return deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 // A short-lived highlight, for "this is the text the remark was about".
 const setFlash = StateEffect.define<{ from: number; to: number } | null>();
@@ -48,7 +92,7 @@ const flashField = StateField.define<DecorationSet>({
 });
 
 const SourceEditor = forwardRef<SourceEditorHandle, Props>(function SourceEditor(
-  { path, text, onChange, onSave, onCompile, onShowInPdf },
+  { path, text, onChange, onSave, onCompile, onShowInPdf, suggestion },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -67,6 +111,7 @@ const SourceEditor = forwardRef<SourceEditorHandle, Props>(function SourceEditor
           StreamLanguage.define(stex),
           EditorView.lineWrapping,
           flashField,
+          suggestionField,
           keymap.of([
             { key: "Mod-s", preventDefault: true, run: () => (handlers.current.onSave(), true) },
             { key: "Mod-Enter", preventDefault: true, run: () => (handlers.current.onCompile(), true) },
@@ -97,6 +142,13 @@ const SourceEditor = forwardRef<SourceEditorHandle, Props>(function SourceEditor
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: { anchor: head } });
     applying.current = false;
   }, [text, path]);
+
+  // show the current suggestion in place (after the text above is in)
+  useEffect(() => {
+    const v = view.current;
+    if (!v) return;
+    v.dispatch({ effects: setSuggestion.of(suggestion || null) });
+  }, [suggestion, text, path]);
 
   useImperativeHandle(ref, () => ({
     cursor() {

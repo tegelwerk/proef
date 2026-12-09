@@ -314,7 +314,6 @@ def _run(
     if left:
         summary["dropped"].append("left out for length: " + ", ".join(left))
     sweep_id = uuid.uuid4().hex[:8]
-    props = p.proposals()
     made: list[dict[str, Any]] = []
     cfg = ctxconfig.load(p)["sweep"]
 
@@ -364,9 +363,7 @@ def _run(
     if made:
         made[0]["usage"] = usage
         made[0]["parts"][0]["usage"] = usage
-    for rec in made:
-        props[rec["id"]] = rec
-    p.save_proposals(props)
+    p.merge_proposals(made)
     summary["made"] = len(made)
     summary["usage"] = usage
     state.update({"since": _head(p), "time": time.time(), "last": summary})

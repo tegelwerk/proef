@@ -101,6 +101,18 @@ def _requests(p: Project, ann: dict[str, Any]) -> list[tuple[lx.Request | None, 
     return out
 
 
+def _locked(fn: Any) -> Any:
+    """Decisions read, change and write the proposals file under the project's lock."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(p: Project, *a: Any, **kw: Any) -> Any:
+        with p.lock():
+            return fn(p, *a, **kw)
+
+    return run
+
+
 def _focused(paper: lx.PaperContext | None, focus: str) -> lx.PaperContext | None:
     if not focus:
         return paper
@@ -321,7 +333,7 @@ def propose_all(
         )
         props[rec["id"]] = rec
         made.append(rec)
-    p.save_proposals(props)
+    p.merge_proposals(made)  # others may have written meanwhile (background suggestions)
     return made
 
 
@@ -332,6 +344,7 @@ def _sum_usage(us: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {k: sum(int(u.get(k) or 0) for u in us) for k in keys}
 
 
+@_locked
 def accept(p: Project, pid: str) -> dict[str, Any]:
     """Apply every part of a proposal, or none: each edit must still occur
     exactly once in its file, and no two may overlap. One commit."""
@@ -375,6 +388,7 @@ def accept(p: Project, pid: str) -> dict[str, Any]:
     return rec
 
 
+@_locked
 def reject(p: Project, pid: str) -> dict[str, Any]:
     props = p.proposals()
     rec = props.get(pid)
@@ -413,6 +427,7 @@ def stats(p: Project) -> dict[str, Any]:
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+@_locked
 def accept_group(p: Project, group: str) -> dict[str, Any]:
     """Every pending suggestion of one group (all repeats of one change), in one commit.
     Places whose text has changed since are left pending, with the reason."""
@@ -468,6 +483,7 @@ def accept_group(p: Project, group: str) -> dict[str, Any]:
     return {"group": group, "accepted": len(done), "left": len(failed), "commit": commit}
 
 
+@_locked
 def reject_group(p: Project, group: str) -> dict[str, Any]:
     props = p.proposals()
     members = [r for r in props.values() if r.get("group") == group and r["status"] == "pending"]

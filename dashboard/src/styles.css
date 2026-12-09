@@ -191,3 +191,12 @@ table.rules { width: 100%; border-collapse: collapse; font-size: 13px; margin-bo
 table.rules td { padding: 4px 6px; border-bottom: 1px solid #f2f4f7; vertical-align: middle; }
 table.rules tr.muted-rule td:first-child { color: #98a2b3; text-decoration: line-through; }
 table.rules select { padding: 2px 4px; border: 1px solid var(--rule); border-radius: 4px; background: white; color: var(--ink); font-size: 12px; }
+
+/* ---- the current suggestion, in place ----------------------------------------------- */
+.cm-sugg-del { background: #fee2e2; text-decoration: line-through; text-decoration-color: #b42318; }
+.cm-sugg-add { background: #dcfce7; color: #166534; border-radius: 2px; padding: 0 1px; }
+.cm-sugg-flag { background: #fef3c7; border-bottom: 2px solid #f59e0b; }
+.pdf-marker { position: absolute; left: 3px; width: 10px; height: 10px; border-radius: 50%; cursor: pointer; z-index: 5; border: 1px solid white; box-shadow: 0 0 0 1px rgba(0,0,0,0.15); }
+.pdf-marker.edit { background: #2563eb; }
+.pdf-marker.flag { background: #f59e0b; }
+.pdf-marker.current { transform: scale(1.5); box-shadow: 0 0 0 2px #1d4ed8; }

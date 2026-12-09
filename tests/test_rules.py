@@ -105,3 +105,21 @@ def test_dismissals_teach_and_mute_a_rule(tmp_path: Path):
     assert rows[rid]["muted"] and rows[rid]["dismissed"] == 4
     rows = {r["id"]: r for r in c.post(f"/projects/paper/rules/{rid}/mute?muted=false").json()}
     assert not rows[rid]["muted"] and rows[rid]["muted_by_hand"] is False
+
+
+def test_background_check_does_not_overwrite_proposals_made_meanwhile(tmp_path: Path):
+    import threading
+    import time as _time
+
+    p = ProjectStore(str(tmp_path)).create("t", "article")
+
+    def slow(messages: list[dict[str, Any]], max_tokens: int | None = None) -> str:
+        _time.sleep(0.3)
+        return "<none/>"
+
+    t = threading.Thread(target=rl.check, args=(p, slow, "m"))
+    t.start()
+    _time.sleep(0.1)
+    p.merge_proposals([{"id": "voice1", "created": 0, "status": "pending", "instruction": "made meanwhile"}])
+    t.join()
+    assert "voice1" in p.proposals()
