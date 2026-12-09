@@ -29,6 +29,7 @@ trying the editor without a key.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -69,13 +70,29 @@ def _usage(r: Any) -> dict[str, Any]:
 
 
 def strip_cache_control(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Plain messages: cache markers dropped, and text blocks joined back into a
+    string, the form every OpenAI-compatible server accepts."""
     out = []
     for m in messages:
         c = m.get("content")
         if isinstance(c, list):
-            c = [{k: v for k, v in b.items() if k != "cache_control"} for b in c]
+            if all(isinstance(b, dict) and b.get("type") == "text" for b in c):
+                c = "\n\n".join(str(b.get("text", "")) for b in c)
+            else:
+                c = [{k: v for k, v in b.items() if k != "cache_control"} for b in c]
         out.append({**m, "content": c})
     return out
+
+
+_THINK = re.compile(r"<think>.*?</think>\s*", re.S)
+
+
+def strip_thinking(text: str) -> str:
+    """Reasoning models served by vLLM may put their reasoning inline."""
+    text = _THINK.sub("", text)
+    if "</think>" in text:  # an opening tag added by the chat template
+        text = text.split("</think>", 1)[1]
+    return text.lstrip()
 
 
 class LLMError(RuntimeError):
@@ -109,6 +126,9 @@ class RouterLLM:
         # Anthropic-style prompt caching of the stable prefix (rules, style, paper map);
         # other providers ignore the markers or cache automatically
         self.caching = bool(config.get("prompt_caching", True))
+        # reasoning models spend output tokens thinking before they answer: this many are
+        # added to every explicit output limit (the server's own maximum still applies)
+        self.headroom = int(config.get("reasoning_headroom", 0) or 0)
         if self.default not in self.aliases:
             raise LLMError(f"default {self.default!r} is not one of the aliases {self.aliases}")
         self._router: Any = None
@@ -140,9 +160,9 @@ class RouterLLM:
 
         def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> tuple[str, dict[str, Any]]:
             msgs = messages if self.caching else strip_cache_control(messages)
-            extra = {"max_tokens": max_tokens} if max_tokens else {}
+            extra = {"max_tokens": max_tokens + self.headroom} if max_tokens else {}
             r = self.router().completion(model=name, messages=msgs, temperature=0, **extra)
-            return str(r.choices[0].message.content), {"alias": name, **_usage(r)}
+            return strip_thinking(str(r.choices[0].message.content or "")), {"alias": name, **_usage(r)}
 
         return Completer(complete)
 

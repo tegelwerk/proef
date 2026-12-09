@@ -1,0 +1,49 @@
+# LiteLLM Router for glossy-tex using only CBorg's lab-hosted models (no per-token cost).
+#   export CBORG_API_KEY=...         # your personal CBorg key
+#   EDITOR_ROUTER=editor/router.cborg-free.yaml ./start_all.sh
+#
+# Every model uses the "lbl/" form of its CBorg alias: the request runs on the Lab's own GPUs
+# and never falls back to a cloud endpoint. If an on-prem model is down for maintenance the
+# request fails, and the fallbacks below try the next on-prem model.
+#
+# The cborg-* aliases are floating: CBorg moves them to newer models over time. Rerun
+#   glossy-tex bench --router editor/router.cborg-free.yaml --repeats 3
+# after a change and set "default" to the alias that edits best.
+default: ultra
+# vLLM caches repeated prefixes by itself; the explicit markers are for Anthropic models only.
+prompt_caching: false
+# All of these reason before answering, and the reasoning counts against the output limit.
+reasoning_headroom: 16000
+model_list:
+  - model_name: ultra            # Kimi K3.1 Pro, maximum reasoning; 917k input, own token budget
+    litellm_params:
+      model: litellm_proxy/lbl/cborg-coder-ultra
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+  - model_name: coder-max        # GLM-5.3 Flash, high reasoning
+    litellm_params:
+      model: litellm_proxy/lbl/cborg-coder-max
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+  - model_name: coder            # GLM-5.3 Flash, medium reasoning
+    litellm_params:
+      model: litellm_proxy/lbl/cborg-coder
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+  - model_name: deep             # Gemma 4 31B, thinking
+    litellm_params:
+      model: litellm_proxy/lbl/cborg-deepthought
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+  - model_name: fast             # Gemma 4 E4B, no reasoning: routing remarks that name no place
+    litellm_params:
+      model: litellm_proxy/lbl/cborg-mini-fast
+      api_base: https://api.cborg.lbl.gov
+      api_key: os.environ/CBORG_API_KEY
+router_settings:
+  num_retries: 3                 # the shared GPU pool can answer 429 when busy
+  timeout: 600                   # maximum reasoning on a whole section can take minutes
+  fallbacks:
+    - ultra: [coder-max, deep]
+    - coder-max: [coder, deep]
+    - deep: [coder-max]
