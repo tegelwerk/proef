@@ -1,5 +1,6 @@
 import { Paper } from "@blueskyproject/finch";
 import { useEffect, useState } from "react";
+import { api } from "../api";
 import { useEditor } from "../state";
 import { VoiceSession } from "../voice";
 
@@ -10,10 +11,14 @@ const KEYS = [
   { value: " ", label: "Space (only outside text fields)" },
 ];
 
-export default function SetupPage() {
+export default function SettingsPage() {
   const ed = useEditor();
   const { settings: s, setSettings, config } = ed;
   const [glossy, setGlossy] = useState<string>("checking…");
+  const [paperModel, setPaperModel] = useState<string | null>(null);
+  useEffect(() => {
+    if (ed.project) api.contextConfig(ed.project.name).then((v) => setPaperModel(String(v.config.model?.edits || "")), () => setPaperModel(null));
+  }, [ed.project]);
 
   useEffect(() => {
     fetch(`${VoiceSession.base()}/health`).then(
@@ -23,7 +28,7 @@ export default function SetupPage() {
   }, []);
 
   return (
-    <Paper size="full" title="Setup">
+    <Paper size="full" title="Settings for this browser">
       {ed.configError && <div className="error">Editor API not reachable at /api: {ed.configError}. Start it with <code>glossy-tex serve</code>.</div>}
       <section className="setup">
         <h3>Push-to-talk (GLOSSY)</h3>
@@ -49,12 +54,15 @@ export default function SetupPage() {
 
         <h3>Model</h3>
         <label>
-          Router alias
+          Edits in this browser
           <select value={s.model} onChange={(e) => setSettings({ model: e.target.value })}>
-            <option value="">server default ({config?.llm.default || "?"})</option>
+            <option value="">
+              the paper's choice ({paperModel === null ? "open a paper to see it" : paperModel || `router default: ${config?.llm.default || "?"}`})
+            </option>
             {[...new Set(config?.llm.aliases.map((a) => a.alias) || [])].map((a) => <option key={a}>{a}</option>)}
           </select>
         </label>
+        <div className="muted small">Each paper names its model on its Paper page; pick another here to use it in this browser only.</div>
         <table className="kv">
           <tbody>
             {config?.llm.aliases.map((a, i) => (
@@ -72,6 +80,8 @@ export default function SetupPage() {
           Compile after accepting an edit
         </label>
 
+        <h3>Server</h3>
+        <div className="muted small">Read-only: set when the servers are started (start_all.sh).</div>
         <h3>TeX</h3>
         <table className="kv">
           <tbody>

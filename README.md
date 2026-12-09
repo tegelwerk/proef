@@ -63,7 +63,18 @@ In the browser:
 
 The microphone works on `localhost` without HTTPS. To use the editor from another machine you need HTTPS: put it behind your reverse proxy (Caddy), or run `glossy serve` with `--cert/--key` (see the GLOSSY README).
 
-**Without a microphone or a model key.** Start `glossy serve --memory --mock` and type a sentence into **Setup → Mock speech**; holding the key then "says" that sentence. Start `glossy-tex serve` without `--router` for a mock model that locates the text but proposes nothing.
+**Without a microphone or a model key.** Start `glossy serve --memory --mock` and type a sentence into **Settings → Mock speech**; holding the key then "says" that sentence. Start `glossy-tex serve` without `--router` for a mock model that locates the text but proposes nothing.
+
+## The pages
+
+| | |
+| --- | --- |
+| **Projects** | open or create a paper |
+| **Write** | source and PDF (TeX, Both or PDF), push-to-talk, Inbox; **Log** in the toolbar opens the compile log, and a failed compile opens it by itself |
+| **Review** | proposed edits, accepted or rejected |
+| **Versions** | the paper's history: every accepted edit and save point |
+| **Paper** | what the model knows about this paper, kept with the paper: Context (`glossy-context.yaml`), House style (`glossy-style.md`), Summaries, What is sent |
+| **Settings** | this browser: push-to-talk key, tokens, mock speech, auto-compile, a model override; and what the servers report (TeX tools, router aliases) |
 
 ## Where things live
 
@@ -91,7 +102,7 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 
 ## The model router
 
-`router.yaml` is a LiteLLM Router configuration. Aliases (`frontier`, `fast`) are what the editor asks for; **Setup** picks one. The same alias listed twice gives fallback and load balancing. A model served by your own LiteLLM proxy (on a Spark, or a lab gateway) is an alias with `litellm_proxy/<model>` and `api_base`. Keys are read from the environment (`os.environ/NAME`), never from the file.
+`router.yaml` is a LiteLLM Router configuration. Aliases (`frontier`, `fast`) are what the editor asks for. Each paper names its edit model on its **Paper → Context** page (`model.edits` in `glossy-context.yaml`); **Settings** can pick another for this browser only. The same alias listed twice gives fallback and load balancing. A model served by your own LiteLLM proxy (on a Spark, or a lab gateway) is an alias with `litellm_proxy/<model>` and `api_base`. Keys are read from the environment (`os.environ/NAME`), never from the file.
 
 **Berkeley Lab CBorg.** `router.cborg.yaml` routes everything through CBorg (`export CBORG_API_KEY=...`, then `--router editor/router.cborg.yaml`). CBorg is a LiteLLM proxy, so each model is `litellm_proxy/<CBorg model name>` with `api_base: https://api.cborg.lbl.gov`.
 
@@ -103,7 +114,7 @@ LiteLLM is capped below 1.96: later releases require `pydantic-settings>=2.14.1`
 
 ## What the model knows about your paper
 
-Every remark is sent with three layers of context before the source window. **Log → Context** shows them exactly as sent.
+Every remark is sent with three layers of context before the source window. **Paper → What is sent** shows them.
 
 1. **House style:** `glossy-style.md` in the project. New projects start with a short default; write your own rules there (voice, sentence length, spelling, constructions to avoid). It is a normal file of the paper: edit it in the editor, and it is versioned with the paper.
 2. **Map of the paper:** built from the sources in the order LaTeX reads them (following `\input`/`\include`). It covers the title, abstract, numbered section outline with file and line, figures and tables with their printed numbers (from the last compile) and captions, numbered equations, the macros you define, and the bibliography (key, first author, year, title). It is rebuilt only when a source file changes, and capped at about 16k characters, with the bibliography cut first.
@@ -112,7 +123,7 @@ Every remark is sent with three layers of context before the source window. **Lo
 
 Each request also says **where the passage is**: the section it sits in, with that section's text and the passage marked (or the paragraphs around it when the section is long), so a change fits what comes before and after. Edits still come only from the numbered source window.
 
-**Configuring it.** `glossy-context.yaml` in the project sets every layer: on or off, sizes, the summary model and lengths, the source window, the text around a rewritten region, how many decisions, how much Inbox material goes whole. New projects get the file with the defaults and comments; it is an ordinary file of the paper, versioned with it. **Log → Context → Settings** edits the same file with a form. Missing keys take their defaults, values out of range are clamped, and typos are reported.
+**Configuring it.** `glossy-context.yaml` in the project sets every layer: on or off, sizes, the summary model and lengths, the source window, the text around a rewritten region, how many decisions, how much Inbox material goes whole. New projects get the file with the defaults and comments; it is an ordinary file of the paper, versioned with it. **Paper → Context** edits the same file with a form. Missing keys take their defaults, values out of range are clamped, and typos are reported.
 
 **Prompt caching.** Layers 1 and 2 are the stable start of every request and are marked for prompt caching (Anthropic-style `cache_control`, passed through LiteLLM), so repeated remarks reuse them at a fraction of the cost. Each proposal records its token use; the Review page shows, for example, "4.1k tokens in (3.2k from cache)". If you never see "from cache" when using CBorg, caching isn't being passed through for that model. Set `prompt_caching: false` in the router file if a provider rejects the markers.
 

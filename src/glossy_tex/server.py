@@ -220,16 +220,21 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     @app.post("/projects/{name}/annotations", dependencies=[Depends(auth)])
     def annotations(name: str, body: AnnotationBatch) -> dict[str, Any]:
         p = project(name)
+        # this browser's choice, else the paper's (glossy-context.yaml model.edits), else the router's default
+        paper_alias = ctxconfig.load(p)["model"]["edits"]
+        if paper_alias not in getattr(model, "aliases", []):
+            paper_alias = ""
+        alias = body.model or paper_alias or None
         try:
-            complete = model.completer(body.model)
+            complete = model.completer(alias)
         except LLMError as e:
             raise HTTPException(400, str(e)) from e
         paper = ctx.paper_context(p, cache=getattr(model, "caching", False))
         # routing a remark that names no place is a small call: a "fast" alias if there is one
         aliases = getattr(model, "aliases", [])
-        route = model.completer("fast") if "fast" in aliases and body.model != "fast" else None
+        route = model.completer("fast") if "fast" in aliases and alias != "fast" else None
         lines = ctxconfig.load(p)["source_window"]["lines"]
-        made = props.propose_all(p, body.annotations, complete, body.model or model.default, lines, paper, route)
+        made = props.propose_all(p, body.annotations, complete, alias or model.default, lines, paper, route)
         refresh_summaries(p)
         return {"proposals": made}
 

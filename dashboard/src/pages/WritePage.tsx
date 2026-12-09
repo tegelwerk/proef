@@ -4,6 +4,7 @@ import { api, type InboxItem, type OutlineRow, type PdfBox, type Proposal } from
 import { buildAnnotations, type PressContext } from "../annotate";
 import ActionPanel from "../components/ActionPanel";
 import Inbox from "../components/Inbox";
+import CompileLog from "../components/CompileLog";
 import PdfPane, { type PdfPaneHandle } from "../components/PdfPane";
 import SourceEditor, { type SourceEditorHandle } from "../components/SourceEditor";
 import { useEditor } from "../state";
@@ -29,6 +30,7 @@ export default function WritePage() {
   materialRef.current = material;
   const [side, setSide] = useState<"heard" | "inbox">("heard");
   const [outline, setOutline] = useState<OutlineRow[]>([]);
+  const [showLog, setShowLog] = useState(false);
   // source only, PDF only, or both side by side; remembered in this browser
   const [view, setViewState] = useState<View>(() => {
     try {
@@ -144,6 +146,11 @@ export default function WritePage() {
     else source.current?.goToLine(ed.jump.line);
   }, [ed.jump, ed.path]);
 
+  // a failed compile opens its log
+  useEffect(() => {
+    if (ed.lastCompile && !ed.lastCompile.ok) setShowLog(true);
+  }, [ed.lastCompile]);
+
   // a pane that was hidden measures itself again when shown
   useEffect(() => {
     if (view !== "pdf") source.current?.refresh();
@@ -185,7 +192,7 @@ export default function WritePage() {
   if (!project) {
     return (
       <div className="empty">
-        No project open. <button onClick={() => nav("/projects")}>Choose a project</button>
+        No project open. <button onClick={() => nav("/")}>Choose a project</button>
       </div>
     );
   }
@@ -200,6 +207,16 @@ export default function WritePage() {
         <span className="muted">{ed.path}{ed.dirty ? " •" : ""}</span>
         <button onClick={() => ed.save()} disabled={!ed.dirty}>Save</button>
         <button onClick={() => ed.compile()} disabled={ed.compiling}>{ed.compiling ? "Compiling…" : "Compile"}</button>
+        {ed.lastCompile && (
+          <button
+            className={`log-button ${ed.lastCompile.ok ? "" : "bad"}`}
+            title="the compile log"
+            onClick={() => setShowLog(!showLog)}
+          >
+            {ed.lastCompile.ok ? "Log" : `Log · ${ed.lastCompile.errors?.length || "!"} error${ed.lastCompile.errors?.length === 1 ? "" : "s"}`}
+            {!!ed.lastCompile.warnings?.length && ` · ${ed.lastCompile.warnings.length} warning${ed.lastCompile.warnings.length === 1 ? "" : "s"}`}
+          </button>
+        )}
         <span className="sep" />
         <button ref={talk} className={`talk ${voiceState}`} disabled={voiceState !== "ready" && voiceState !== "recording"} title={`hold to talk, or hold ${keyName}`}>
           {voiceState === "recording" ? "Listening…" : voiceState === "connecting" ? "Connecting…" : voiceState === "error" ? "Voice off" : `Hold to talk (${keyName})`}
@@ -276,6 +293,7 @@ export default function WritePage() {
           <div className="pdf-status muted small">{pdfStatus}</div>
         </section>
       </div>
+      {showLog && <CompileLog onClose={() => setShowLog(false)} />}
       <div className="bottom">
         <ActionPanel onGoTo={goToProposal} />
         <div className="side-panel">

@@ -1,25 +1,30 @@
 import { FinchAppLayout, type RouteItem } from "@blueskyproject/finch";
 import { EditorProvider } from "./state";
-import SetupPage from "./pages/SetupPage";
 import ProjectsPage from "./pages/ProjectsPage";
 import WritePage from "./pages/WritePage";
 import ReviewPage from "./pages/ReviewPage";
-import { CompileLog, ContextView, History } from "./pages/LogPage";
+import VersionsPage from "./pages/VersionsPage";
+import { PaperSent, PaperSettings, PaperStyle, PaperSummaries } from "./pages/PaperPage";
+import SettingsPage from "./pages/SettingsPage";
 
+// The workflow, top to bottom: open a paper, write, review, look back; then what
+// the model knows about this paper (kept with the paper), and this browser's settings.
 const routes: RouteItem[] = [
-  { path: "/", label: "Setup", element: <SetupPage /> },
-  { path: "/projects", label: "Projects", element: <ProjectsPage /> },
+  { path: "/", label: "Projects", element: <ProjectsPage /> },
   { path: "/write", label: "Write", element: <WritePage /> },
   { path: "/review", label: "Review", element: <ReviewPage /> },
+  { path: "/versions", label: "Versions", element: <VersionsPage /> },
   {
-    path: "/log",
-    label: "Log",
+    path: "/paper",
+    label: "Paper",
     tabs: [
-      { path: "compile", label: "Compile", element: <CompileLog /> },
-      { path: "versions", label: "Versions", element: <History /> },
-      { path: "context", label: "Context", element: <ContextView /> },
+      { path: "context", label: "Context", element: <PaperSettings /> },
+      { path: "style", label: "House style", element: <PaperStyle /> },
+      { path: "summaries", label: "Summaries", element: <PaperSummaries /> },
+      { path: "sent", label: "What is sent", element: <PaperSent /> },
     ],
   },
+  { path: "/settings", label: "Settings", element: <SettingsPage /> },
 ];
 
 export default function App() {

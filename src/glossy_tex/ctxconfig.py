@@ -1,7 +1,7 @@
 """How much of the paper the model sees with each request: ``glossy-context.yaml``.
 
 An ordinary file of the paper, next to ``glossy-style.md``: edit it in the
-editor or in Log → Context, and it is versioned with the paper. Missing keys
+editor or on the Paper page, and it is versioned with the paper. Missing keys
 take their defaults; values out of range are clamped, unknown keys ignored.
 """
 
@@ -18,6 +18,7 @@ CONFIG_FILE = "glossy-context.yaml"
 
 # name: (default, minimum, maximum) for numbers; booleans and strings have no range
 DEFAULTS: dict[str, dict[str, Any]] = {
+    "model": {"edits": ""},
     "house_style": {"enabled": True},
     "map": {"enabled": True, "max_chars": 16000},
     "summaries": {"enabled": True, "model": "", "section_words": 90, "paper_words": 220},
@@ -39,7 +40,11 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
 }
 
 TEMPLATE = """# What the model is told about this paper with each request (GLOSSY TeX).
-# Edit here or in Log -> Context. Missing keys take their defaults.
+# Edit here or under Paper -> Context. Missing keys take their defaults.
+
+model:
+  edits: "{model[edits]}"               # router alias that proposes edits (empty: the router's default);
+                             # a browser can still pick another one in Settings
 
 house_style:
   enabled: {house_style[enabled]}        # send glossy-style.md

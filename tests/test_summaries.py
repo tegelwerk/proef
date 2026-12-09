@@ -136,3 +136,25 @@ def test_changing_summary_length_redoes_summaries(tmp_path: Path):
     assert sm.needs_refresh(p)
     sm.refresh(p, llm.summary_completer())
     assert len(llm.summary_calls) == 8 and not sm.needs_refresh(p)
+
+
+def test_paper_model_is_used_unless_the_browser_picks_another(tmp_path: Path):
+    llm = SumLLM()
+    llm.aliases = ["m", "other"]
+    used: list[str | None] = []
+    real = llm.completer
+
+    def completer(alias: str | None = None):
+        used.append(alias)
+        return real(alias)
+
+    llm.completer = completer  # type: ignore[method-assign]
+    c = TestClient(create_app(Settings(projects=str(tmp_path), router=None), llm=llm))  # type: ignore[arg-type]
+    c.post("/projects", json={"name": "paper", "template": "article"})
+    ann = {"id": "urn:glossy:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": "summarize section 2"},
+           "target": [], "glossy:utterance": {"id": "u1", "text": "summarize section 2"}}  # fmt: skip
+    c.post("/projects/paper/annotations", json={"annotations": [ann]})
+    c.put("/projects/paper/context-config", json={"config": {"model": {"edits": "other"}}})
+    c.post("/projects/paper/annotations", json={"annotations": [ann]})
+    c.post("/projects/paper/annotations", json={"annotations": [ann], "model": "m"})
+    assert used == [None, "other", "m"]
