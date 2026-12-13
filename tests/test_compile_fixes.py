@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from glossy_tex.projects import ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef.projects import ProjectStore
+from tegel_proef.server import Settings, create_app
 
 pytestmark = pytest.mark.skipif(not shutil.which("pdflatex"), reason="needs TeX")
 

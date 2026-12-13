@@ -8,21 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from glossy import latex as lx
+from tegel_proef import latex as lx
 
-PAPER = Path(__file__).parents[1] / "toys" / "pdf-annotate" / "paper"
+PAPER = Path(__file__).parent / "fixtures" / "paper"  # copy of the sample paper in stem/toys/pdf-annotate
 ANATOMY = (PAPER / "sections" / "anatomy.tex").read_text()
-CAP_LINE = next(
-    k for k, ln in enumerate(ANATOMY.split("\n"), 1) if ln.startswith("A cap of sclerenchyma")
-)
+CAP_LINE = next(k for k, ln in enumerate(ANATOMY.split("\n"), 1) if ln.startswith("A cap of sclerenchyma"))
 
 
 def test_plain_text_drops_comments_citations_and_math() -> None:
-    src = (
-        r"Ring \emph{artifacts} at $0.65\,\mu m$ % note"
-        + "\n"
-        + r"are~known~\cite{esau}. Cost: 5\%."
-    )
+    src = r"Ring \emph{artifacts} at $0.65\,\mu m$ % note" + "\n" + r"are~known~\cite{esau}. Cost: 5\%."
     plain, omap = lx.tex_to_plain(src)
     assert " ".join(plain.split()) == "Ring artifacts at are known . Cost: 5%."
     assert src[omap[plain.index("artifacts")]] == "a"
@@ -56,9 +50,7 @@ def test_macro_text_is_found_fuzzily() -> None:
     assert sp and sp.method == "fuzzy" and sp.score >= 0.85 and "\\vv{}" in sp.text
 
 
-def annotation(
-    quote, instruction="this should say fibres", page=1, rect=None, prefix="", suffix=""
-):
+def annotation(quote, instruction="this should say fibres", page=1, rect=None, prefix="", suffix=""):
     sels = [{"type": "FragmentSelector", "value": f"page={page}",
              "refinedBy": {"type": "TextQuoteSelector", "exact": quote, "prefix": prefix, "suffix": suffix}}]  # fmt: skip
     if rect:
@@ -97,10 +89,7 @@ def test_propose_applies_literal_edits_inside_the_window() -> None:
     llm = fake_llm([{"old": "sclerenchyma fibers sits", "new": "sclerenchyma fibres sit"}])
     p = lx.propose(ANATOMY, sp, "this should say fibres, plural verb", llm)
     assert p.error is None
-    assert (
-        "-A cap of sclerenchyma fibers sits" in p.diff
-        and "+A cap of sclerenchyma fibres sit" in p.diff
-    )
+    assert "-A cap of sclerenchyma fibers sits" in p.diff and "+A cap of sclerenchyma fibres sit" in p.diff
     assert f"{CAP_LINE:4d}| A cap of sclerenchyma" in llm.seen[0][1]["content"]
 
 
@@ -126,13 +115,9 @@ def test_round_trip_from_a_pdf_word_to_its_source(tmp_path: Path) -> None:
             capture_output=True,
             check=False,
         )
-    bbox = subprocess.run(
-        ["pdftotext", "-bbox", "main.pdf", "-"], cwd=paper, capture_output=True, text=True
-    ).stdout
+    bbox = subprocess.run(["pdftotext", "-bbox", "main.pdf", "-"], cwd=paper, capture_output=True, text=True).stdout
     # the second "phloem" on page 1 is in "outside the phloem of most bundles"
-    words = re.findall(
-        r'xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">phloem<', bbox
-    )
+    words = re.findall(r'xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">phloem<', bbox)
     x0, y0, x1, y1 = map(float, words[1])
     ann = annotation("phloem", "this should be primary phloem", rect=[x0, y0, x1 - x0, y1 - y0])
     (req,) = lx.requests_from_annotations([ann])
@@ -150,15 +135,11 @@ def test_second_edit_in_a_file_sees_the_first(tmp_path: Path) -> None:
     pending: dict[str, str] = {}
     read = lambda p: pending.get(p) or Path(p).read_text()  # noqa: E731
     sp = lx.locate(tmp_path, "Line one.", read=read)
-    p1 = lx.propose(
-        read(sp.file), sp, "split", fake_llm([{"old": "Line one.", "new": "Line\none."}])
-    )
+    p1 = lx.propose(read(sp.file), sp, "split", fake_llm([{"old": "Line one.", "new": "Line\none."}]))
     pending[sp.file] = p1.new_source
     sp2 = lx.locate(tmp_path, "pith is large", read=read)
     assert sp2.line_start == 4  # shifted by the first edit
-    p2 = lx.propose(
-        read(sp2.file), sp2, "bigger", fake_llm([{"old": "large", "new": "very large"}])
-    )
+    p2 = lx.propose(read(sp2.file), sp2, "bigger", fake_llm([{"old": "large", "new": "very large"}]))
     assert p2.new_source == "Line\none.\nThe cortex is parenchyma.\nThe pith is very large.\n"
 
 
@@ -174,11 +155,7 @@ def test_figure_number_finds_its_environment_through_the_aux_labels(tmp_path: Pa
     )
     sp = lx.locate_figure(tmp_path, "2")
     assert sp and sp.method == "aux-label"
-    assert (
-        sp.text.startswith("\\begin{figure*}")
-        and "fig:b" in sp.text
-        and sp.text.endswith("\\end{figure*}")
-    )
+    assert sp.text.startswith("\\begin{figure*}") and "fig:b" in sp.text and sp.text.endswith("\\end{figure*}")
     assert lx.locate_figure(tmp_path, "1").text.count("fig:a") == 1
     assert lx.locate_figure(tmp_path, "3") is None
 
@@ -187,30 +164,22 @@ def test_clause_annotation_with_text_and_figure_targets() -> None:
     ann = {
         "type": "Annotation",
         "body": {"type": "TextualBody", "value": "and this figure needs a scale bar"},
-        "glossy:utterance": {
-            "text": "this sentence is too long, and this figure needs a scale bar"
-        },
+        "stem:utterance": {"text": "this sentence is too long, and this figure needs a scale bar"},
         "target": [
             {
-                "glossy:kind": "figure",
-                "glossy:figure": {"id": "fig:1", "number": "1"},
-                "selector": [
-                    {"type": "FragmentSelector", "value": "page=1&viewrect=200,140,150,150"}
-                ],
+                "stem:kind": "figure",
+                "stem:figure": {"id": "fig:1", "number": "1"},
+                "selector": [{"type": "FragmentSelector", "value": "page=1&viewrect=200,140,150,150"}],
             },
             {
-                "glossy:kind": "region",
-                "glossy:figure": {"id": "fig:1", "number": "1"},
-                "selector": [
-                    {"type": "FragmentSelector", "value": "page=1&viewrect=210,150,20,20"}
-                ],
+                "stem:kind": "region",
+                "stem:figure": {"id": "fig:1", "number": "1"},
+                "selector": [{"type": "FragmentSelector", "value": "page=1&viewrect=210,150,20,20"}],
             },
             {
-                "glossy:kind": "region",
-                "glossy:figure": None,
-                "selector": [
-                    {"type": "FragmentSelector", "value": "page=1&viewrect=80,600,100,30"}
-                ],
+                "stem:kind": "region",
+                "stem:figure": None,
+                "selector": [{"type": "FragmentSelector", "value": "page=1&viewrect=80,600,100,30"}],
             },
         ],
     }
@@ -261,9 +230,7 @@ def test_json_with_unescaped_latex_is_repaired() -> None:
     reply = reply.replace("\\\\", "\\")  # what the model sent: single backslashes
     assert "\\emph" in reply and "\\\\emph" not in reply
     p = lx.propose(SPAN_SRC, _span(), "bold", lambda m: reply)
-    assert (
-        p.error is None and "\\textbf{phloem} toward" in p.new_source and "\t" not in p.new_source
-    )
+    assert p.error is None and "\\textbf{phloem} toward" in p.new_source and "\t" not in p.new_source
 
 
 def test_json_newline_before_lowercase_word_still_works() -> None:
@@ -276,9 +243,7 @@ def test_json_newline_before_lowercase_word_still_works() -> None:
 
 
 def test_properly_escaped_json_is_unchanged() -> None:
-    reply = json.dumps(
-        {"edits": [{"old": "\\emph{phloem} toward", "new": "\\textbf{phloem} toward"}], "note": ""}
-    )
+    reply = json.dumps({"edits": [{"old": "\\emph{phloem} toward", "new": "\\textbf{phloem} toward"}], "note": ""})
     p = lx.propose(SPAN_SRC, _span(), "bold", lambda m: reply)
     assert p.error is None and "\\textbf{phloem} toward" in p.new_source
 

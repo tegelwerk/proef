@@ -7,9 +7,9 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from glossy_tex import consistency as cs
-from glossy_tex.projects import ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef import consistency as cs
+from tegel_proef.projects import ProjectStore
+from tegel_proef.server import Settings, create_app
 
 BODY = r"""\section{Introduction}
 We reach 95\% accuracy. The XRF maps are normalised. Grapevine anatomy is mapped by

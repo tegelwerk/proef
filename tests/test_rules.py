@@ -7,11 +7,11 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from glossy_tex import ctxconfig
-from glossy_tex import proposals as props
-from glossy_tex import rules as rl
-from glossy_tex.projects import ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef import ctxconfig
+from tegel_proef import proposals as props
+from tegel_proef import rules as rl
+from tegel_proef.projects import ProjectStore
+from tegel_proef.server import Settings, create_app
 
 REPLY = """<fix><rule>4</rule><old>The petiole joins the leaf blade to the stem.</old><new>The petiole links blade and stem.</new><why>shorter</why></fix>
 <flag><rule>2</rule><quote>A cap of sclerenchyma fibers sits outside</quote><why>check the spelling convention</why></flag>

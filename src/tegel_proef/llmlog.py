@@ -1,7 +1,7 @@
 """Every model call, exactly as it went: the model-call log.
 
 The server wraps each completer it hands out with ``wrap(project, completer, alias)``.
-Each call is recorded in ``.glossy-tex/llm-log.jsonl`` (on this machine, never
+Each call is recorded in ``.proef/llm-log.jsonl`` (on this machine, never
 committed): the messages as sent (cache markers included, after the router's own
 changes), the parameters, the reply as it came back (before reasoning is stripped),
 any reasoning the provider returned separately, the text the editor then used,
@@ -26,7 +26,7 @@ _locks: dict[str, threading.Lock] = {}
 
 def _purposes() -> list[tuple[str, str]]:
     """(the start of a system prompt, what the call is for)."""
-    from glossy import latex as lx
+    from tegel_proef import latex as lx
 
     from . import consistency, inbox, regions, repeats, rules, summaries, sweep
 

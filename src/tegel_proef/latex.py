@@ -246,9 +246,7 @@ def locate_in(
     def context_score(a: int, b: int) -> float:
         sc = 0.0
         if pre:
-            sc += difflib.SequenceMatcher(
-                None, norm[max(0, a - len(pre) - 2) : a].strip(), pre
-            ).ratio()
+            sc += difflib.SequenceMatcher(None, norm[max(0, a - len(pre) - 2) : a].strip(), pre).ratio()
         if suf:
             sc += difflib.SequenceMatcher(None, norm[b : b + len(suf) + 2].strip(), suf).ratio()
         if near_line is not None:
@@ -260,9 +258,7 @@ def locate_in(
     if hits:
         a = max(hits, key=lambda h: context_score(h, h + len(q)))
         s, e = to_src(a, a + len(q))
-        return SourceSpan(
-            file, s, e, _line_of(src, s), _line_of(src, e), src[s:e], "exact", 1.0, near_line
-        )
+        return SourceSpan(file, s, e, _line_of(src, s), _line_of(src, e), src[s:e], "exact", 1.0, near_line)
 
     # Fuzzy: windows of the quote's length (plus or minus 15%), near the SyncTeX line if known.
     lo, hi = 0, len(norm)
@@ -289,9 +285,7 @@ def locate_in(
         return None
     r, a, b = best
     s, e = to_src(a, b)
-    return SourceSpan(
-        file, s, e, _line_of(src, s), _line_of(src, e), src[s:e], "fuzzy", round(r, 3), near_line
-    )
+    return SourceSpan(file, s, e, _line_of(src, s), _line_of(src, e), src[s:e], "fuzzy", round(r, 3), near_line)
 
 
 def locate(
@@ -349,12 +343,8 @@ def aux_labels(aux: str) -> dict[str, list[str]]:
     return out
 
 
-def _span_for(
-    src: str, file: str, a: int, b: int, method: str, synctex_line: int | None = None
-) -> SourceSpan:
-    return SourceSpan(
-        file, a, b, _line_of(src, a), _line_of(src, b), src[a:b], method, 1.0, synctex_line
-    )
+def _span_for(src: str, file: str, a: int, b: int, method: str, synctex_line: int | None = None) -> SourceSpan:
+    return SourceSpan(file, a, b, _line_of(src, a), _line_of(src, b), src[a:b], method, 1.0, synctex_line)
 
 
 def locate_figure(
@@ -445,12 +435,12 @@ def requests_from_annotations(anns: list[dict[str, Any]]) -> list[Request]:
     out = []
     for a in anns:
         body = a.get("body") or {}
-        utter = (a.get("glossy:utterance") or {}).get("text", "")
+        utter = (a.get("stem:utterance") or {}).get("text", "")
         targets = a.get("target") or {}
         for t in targets if isinstance(targets, list) else [targets]:
             sels = t.get("selector") or []
             sels = sels if isinstance(sels, list) else [sels]
-            kind = t.get("glossy:kind") or "text"
+            kind = t.get("stem:kind") or "text"
             quote: str | None = None
             page: int | None = None
             point: tuple[float, float] | None = None
@@ -464,7 +454,7 @@ def requests_from_annotations(anns: list[dict[str, Any]]) -> list[Request]:
                 if inner and inner.get("type") == "TextQuoteSelector":
                     quote = inner.get("exact")
                     prefix, suffix = inner.get("prefix", ""), inner.get("suffix", "")
-            fig = (t.get("glossy:figure") or {}).get("number")
+            fig = (t.get("stem:figure") or {}).get("number")
             if kind == "region" and fig:
                 kind = "figure"  # a box inside a figure is about that figure
             if quote or kind in ("figure", "region"):
@@ -495,9 +485,7 @@ def locate_request(
         return locate_figure(tex_dir, r.figure, pdf, r.page, r.point, read)
     if r.kind == "region":
         return locate_region(pdf, r.page, r.point, read) if pdf and r.page and r.point else None
-    return locate(
-        tex_dir, r.quote or "", r.prefix, r.suffix, pdf=pdf, page=r.page, point=r.point, read=read
-    )
+    return locate(tex_dir, r.quote or "", r.prefix, r.suffix, pdf=pdf, page=r.page, point=r.point, read=read)
 
 
 # ---- LLM edit ------------------------------------------------------------------
@@ -574,8 +562,7 @@ def system_message(ctx: PaperContext | None, base: str = SYSTEM) -> dict[str, An
         blocks.append(
             {
                 "type": "text",
-                "text": "# Map of the whole paper (for reference; edit only the window)\n"
-                + ctx.paper.strip(),
+                "text": "# Map of the whole paper (for reference; edit only the window)\n" + ctx.paper.strip(),
             }
         )
     if ctx.cache:
@@ -592,8 +579,7 @@ def system_message(ctx: PaperContext | None, base: str = SYSTEM) -> dict[str, An
         blocks.append(
             {
                 "type": "text",
-                "text": "# Recent decisions by the author on this paper (follow their lead)\n"
-                + ctx.decisions.strip(),
+                "text": "# Recent decisions by the author on this paper (follow their lead)\n" + ctx.decisions.strip(),
             }
         )
     return {"role": "system", "content": blocks}
@@ -636,9 +622,7 @@ class Item:
 def combined_span(src: str, spans: list[SourceSpan]) -> SourceSpan:
     a = min(sp.start for sp in spans)
     b = max(sp.end for sp in spans)
-    return SourceSpan(
-        spans[0].file, a, b, _line_of(src, a), _line_of(src, b), src[a:b], "combined", 1.0
-    )
+    return SourceSpan(spans[0].file, a, b, _line_of(src, a), _line_of(src, b), src[a:b], "combined", 1.0)
 
 
 def llm_messages_multi(
@@ -750,10 +734,7 @@ def parse_reply(text: str) -> list[dict[str, Any]]:
     first reading whose edits match the source.
     """
     readings: list[dict[str, Any]] = []
-    edits = [
-        {"old": _strip_one_newline(o), "new": _strip_one_newline(nw)}
-        for o, nw in _TAG_EDIT.findall(text)
-    ]
+    edits = [{"old": _strip_one_newline(o), "new": _strip_one_newline(nw)} for o, nw in _TAG_EDIT.findall(text)]
     note_m = _TAG_NOTE.search(text)
     if edits or note_m:
         readings.append({"edits": edits, "note": note_m.group(1).strip() if note_m else ""})
@@ -773,11 +754,7 @@ def parse_reply(text: str) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             pass
         # Strict first, unless what it decoded shows LaTeX eaten by JSON escapes.
-        order = (
-            [strict, repaired]
-            if strict is not None and not _looks_eaten(strict)
-            else [repaired, strict]
-        )
+        order = [strict, repaired] if strict is not None and not _looks_eaten(strict) else [repaired, strict]
         for d in order:
             if d is not None and d not in readings:
                 readings.append(d)
@@ -819,9 +796,7 @@ def propose(
 ) -> Proposal:
     s, e, _ = _window(src, span, context)
     try:
-        readings = parse_reply(
-            complete(llm_messages(src, span, instruction, context, kind, utterance, paper))
-        )
+        readings = parse_reply(complete(llm_messages(src, span, instruction, context, kind, utterance, paper)))
     except Exception as exc:  # noqa: BLE001 - report, don't crash a batch
         return Proposal(span.file, span, instruction, [], "", "", src, f"LLM reply unusable: {exc}")
     first_error: tuple[list[dict[str, str]], str, str] | None = None
@@ -829,9 +804,7 @@ def propose(
     edits: list[dict[str, str]] = []
     reply: dict[str, Any] = {}
     for reply in readings:
-        edits = [
-            x for x in reply.get("edits") or [] if isinstance(x, dict) and "old" in x and "new" in x
-        ]
+        edits = [x for x in reply.get("edits") or [] if isinstance(x, dict) and "old" in x and "new" in x]
         new_window, err = _apply_window(src[s:e], edits)
         if err is None:
             window = new_window
@@ -843,9 +816,7 @@ def propose(
         return Proposal(span.file, span, instruction, bad_edits, note, "", src, err)
     new = src[:s] + window + src[e:]
     name = Path(span.file).name
-    diff = "".join(
-        difflib.unified_diff(src.splitlines(True), new.splitlines(True), f"a/{name}", f"b/{name}")
-    )
+    diff = "".join(difflib.unified_diff(src.splitlines(True), new.splitlines(True), f"a/{name}", f"b/{name}"))
     return Proposal(span.file, span, instruction, edits, str(reply.get("note", "")), diff, new)
 
 
@@ -868,26 +839,16 @@ def propose_multi(
     try:
         readings = parse_reply(complete(llm_messages_multi(src, items, context, utterance, paper)))
     except Exception as exc:  # noqa: BLE001 - report, don't crash a batch
-        return Proposal(
-            whole.file, whole, instruction, [], "", "", src, f"LLM reply unusable: {exc}"
-        )
+        return Proposal(whole.file, whole, instruction, [], "", "", src, f"LLM reply unusable: {exc}")
     first_error: tuple[list[dict[str, str]], str, str] | None = None
     for reply in readings:
-        edits = [
-            x for x in reply.get("edits") or [] if isinstance(x, dict) and "old" in x and "new" in x
-        ]
+        edits = [x for x in reply.get("edits") or [] if isinstance(x, dict) and "old" in x and "new" in x]
         window, err = apply_edits(src[s:e], edits)
         if err is None:
             new = src[:s] + window + src[e:]
             name = Path(whole.file).name
-            diff = "".join(
-                difflib.unified_diff(
-                    src.splitlines(True), new.splitlines(True), f"a/{name}", f"b/{name}"
-                )
-            )
-            return Proposal(
-                whole.file, whole, instruction, edits, str(reply.get("note", "")), diff, new
-            )
+            diff = "".join(difflib.unified_diff(src.splitlines(True), new.splitlines(True), f"a/{name}", f"b/{name}"))
+            return Proposal(whole.file, whole, instruction, edits, str(reply.get("note", "")), diff, new)
         first_error = first_error or (edits, str(reply.get("note", "")), err)
     assert first_error is not None
     bad, note, err = first_error

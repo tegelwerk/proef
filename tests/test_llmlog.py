@@ -8,17 +8,17 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from glossy_tex import llmlog
-from glossy_tex.llm import RouterLLM
-from glossy_tex.projects import ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef import llmlog
+from tegel_proef.llm import RouterLLM
+from tegel_proef.projects import ProjectStore
+from tegel_proef.server import Settings, create_app
 
 pytest.importorskip("litellm")
 
 
 def ann(text: str, targets: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"id": "urn:glossy:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": text},
-            "target": targets, "glossy:utterance": {"id": "u1", "text": text}}  # fmt: skip
+    return {"id": "urn:stem:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": text},
+            "target": targets, "stem:utterance": {"id": "u1", "text": text}}  # fmt: skip
 
 
 def test_a_spoken_edit_is_logged_exactly(tmp_path: Path):
@@ -32,7 +32,7 @@ def test_a_spoken_edit_is_logged_exactly(tmp_path: Path):
     c.post("/projects", json={"name": "paper", "template": "article"})
     src = (tmp_path / "paper/sections/anatomy.tex").read_text()
     a = src.index("thin cambium")
-    t = {"glossy:kind": "source", "source": "sections/anatomy.tex", "selector": [
+    t = {"stem:kind": "source", "source": "sections/anatomy.tex", "selector": [
         {"type": "TextPositionSelector", "start": a, "end": a + 12}, {"type": "TextQuoteSelector", "exact": "thin cambium"}]}  # fmt: skip
     (prop,) = c.post("/projects/paper/annotations", json={"annotations": [ann("say vascular cambium", [t])]}).json()[
         "proposals"
@@ -54,7 +54,7 @@ def test_a_spoken_edit_is_logged_exactly(tmp_path: Path):
 
 def test_purposes_errors_and_switching_off(tmp_path: Path):
     p = ProjectStore(str(tmp_path)).create("t", "article")
-    from glossy_tex import regions
+    from tegel_proef import regions
 
     def boom(messages: list[dict[str, Any]], max_tokens: int | None = None) -> str:
         raise RuntimeError("the pool is busy")
@@ -68,7 +68,7 @@ def test_purposes_errors_and_switching_off(tmp_path: Path):
         and e["error"] == "RuntimeError: the pool is busy"
         and e["params"] == {"max_tokens": 50}
     )
-    from glossy_tex import ctxconfig
+    from tegel_proef import ctxconfig
 
     ctxconfig.save(p, {"llm_log": {"enabled": False}})
     with pytest.raises(RuntimeError):

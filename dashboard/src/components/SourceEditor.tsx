@@ -82,7 +82,7 @@ const flashField = StateField.define<DecorationSet>({
     for (const e of tr.effects) {
       if (e.is(setFlash)) {
         deco = e.value && e.value.to > e.value.from
-          ? Decoration.set([Decoration.mark({ class: "cm-glossy-flash" }).range(e.value.from, e.value.to)])
+          ? Decoration.set([Decoration.mark({ class: "cm-stem-flash" }).range(e.value.from, e.value.to)])
           : Decoration.none;
       }
     }

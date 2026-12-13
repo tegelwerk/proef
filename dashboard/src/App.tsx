@@ -39,7 +39,7 @@ const routes: RouteItem[] = [
 export default function App() {
   return (
     <EditorProvider>
-      <FinchAppLayout routes={routes} headerTitle="GLOSSY TeX" headerLogoUrl="/glossy-tex.svg" />
+      <FinchAppLayout routes={routes} headerTitle="proef" headerLogoUrl="/proef.svg" />
     </EditorProvider>
   );
 }

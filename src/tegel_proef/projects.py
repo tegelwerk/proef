@@ -5,9 +5,9 @@ Layout of a project folder:
     <projects root>/<name>/
         main.tex, sections/, figures/, refs.bib ...   the sources
         .build/                                      latexmk output (PDF, SyncTeX, aux, log)
-        .glossy-tex/project.json                     main file, created
-        .glossy-tex/annotations.jsonl                every voice annotation received
-        .glossy-tex/proposals.json                   LLM edit proposals and their status
+        .proef/project.json                     main file, created
+        .proef/annotations.jsonl                every voice annotation received
+        .proef/proposals.json                   LLM edit proposals and their status
         .git/                                        one commit per accepted edit or save point
 
 Paths from the browser are relative to the project folder; anything that
@@ -31,7 +31,7 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TEXT_EXT = {".tex", ".bib", ".sty", ".cls", ".bst", ".bbx", ".cbx", ".txt", ".md", ".cfg", ".def"}
 FIGURE_EXT = {".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"}
 TEMPLATES = Path(__file__).parent / "templates"
-META = ".glossy-tex"
+META = ".proef"
 
 
 class ProjectError(ValueError):
@@ -48,7 +48,7 @@ def version_of(text: str) -> str:
 
 def _git(root: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-c", "user.name=GLOSSY editor", "-c", "user.email=glossy@localhost", *args],
+        ["git", "-c", "user.name=proef editor", "-c", "user.email=proef@localhost", *args],
         cwd=root,
         capture_output=True,
         text=True,
@@ -256,10 +256,37 @@ class Project:
 _LOCKS: dict[str, threading.RLock] = {}
 
 
+_RENAMED = ((".glossy-tex", META), ("glossy-style.md", "proef-style.md"), ("glossy-context.yaml", "proef-context.yaml"))
+
+
+def migrate(d: Path) -> bool:
+    """Rename a project made by GLOSSY TeX (proef's earlier name) in place; True if anything moved."""
+    moved = False
+    for old, new in _RENAMED:
+        if (d / old).exists() and not (d / new).exists():
+            tracked = shutil.which("git") and (d / ".git").exists() and old != ".glossy-tex"
+            if tracked and _git(d, "mv", old, new).returncode == 0:
+                moved = True
+                continue
+            (d / old).rename(d / new)
+            moved = True
+    gi = d / ".gitignore"
+    if moved and gi.exists():
+        gi.write_text(gi.read_text().replace(".glossy-tex", META))
+    if moved and shutil.which("git") and (d / ".git").exists():
+        for path in (".gitignore", "proef-style.md", "proef-context.yaml", ".glossy-tex", META):
+            _git(d, "add", "-A", "--", path)  # one at a time: a path git does not know is skipped
+        _git(d, "commit", "-q", "-m", "Rename GLOSSY TeX project files for proef")
+    return moved
+
+
 class ProjectStore:
     def __init__(self, root: str | Path):
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        for d in self.root.iterdir():
+            if d.is_dir() and (d / ".glossy-tex" / "project.json").exists():
+                migrate(d)
 
     def all(self) -> list[dict[str, Any]]:
         out = []
@@ -295,15 +322,15 @@ class ProjectStore:
         main = "main.tex" if (d / "main.tex").exists() else next((p.name for p in d.glob("*.tex")), "main.tex")
         (d / META).mkdir()
         (d / META / "project.json").write_text(json.dumps({"main": main, "created": time.time()}, indent=1))
-        if not (d / "glossy-style.md").exists():
+        if not (d / "proef-style.md").exists():
             from .context import DEFAULT_STYLE
 
-            (d / "glossy-style.md").write_text(DEFAULT_STYLE)
-        if not (d / "glossy-context.yaml").exists():
+            (d / "proef-style.md").write_text(DEFAULT_STYLE)
+        if not (d / "proef-context.yaml").exists():
             from .ctxconfig import DEFAULTS, render
 
-            (d / "glossy-context.yaml").write_text(render(DEFAULTS))
-        (d / ".gitignore").write_text(".build/\n.glossy-tex/*\n!.glossy-tex/project.json\n")
+            (d / "proef-context.yaml").write_text(render(DEFAULTS))
+        (d / ".gitignore").write_text(".build/\n.proef/*\n!.proef/project.json\n")
         if shutil.which("git"):
             _git(d, "init", "-q")
             Project(d).commit(f"Create {name} from {'folder ' + str(src) if source else 'template ' + template}")

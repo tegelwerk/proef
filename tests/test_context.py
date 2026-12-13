@@ -5,13 +5,13 @@ import shutil
 from pathlib import Path
 
 import pytest
-from glossy import latex as lx
 
-from glossy_tex import context as ctx
-from glossy_tex import proposals as props
-from glossy_tex.compile import compile_project
-from glossy_tex.llm import Completer, RouterLLM, strip_cache_control
-from glossy_tex.projects import ProjectStore
+from tegel_proef import context as ctx
+from tegel_proef import latex as lx
+from tegel_proef import proposals as props
+from tegel_proef.compile import compile_project
+from tegel_proef.llm import Completer, RouterLLM, strip_cache_control
+from tegel_proef.projects import ProjectStore
 
 
 @pytest.fixture
@@ -20,9 +20,9 @@ def project(tmp_path: Path):
 
 
 def test_new_projects_get_a_style_file(project) -> None:
-    assert (project.root / "glossy-style.md").read_text().startswith("# House style")
-    assert ctx.style(project) == (project.root / "glossy-style.md").read_text()
-    assert any(f["path"] == "glossy-style.md" for f in project.files())  # editable in the editor
+    assert (project.root / "proef-style.md").read_text().startswith("# House style")
+    assert ctx.style(project) == (project.root / "proef-style.md").read_text()
+    assert any(f["path"] == "proef-style.md" for f in project.files())  # editable in the editor
 
 
 def test_paper_map_follows_inputs_and_lists_what_the_model_needs(project) -> None:
@@ -105,7 +105,7 @@ def test_context_reaches_the_model_and_usage_is_recorded(project) -> None:
         }
 
     comp = Completer(fn)
-    ann = {"body": {"value": "is this right?"}, "target": [{"glossy:kind": "text", "selector": [
+    ann = {"body": {"value": "is this right?"}, "target": [{"stem:kind": "text", "selector": [
         {"type": "FragmentSelector", "value": "page=1", "refinedBy": {"type": "TextQuoteSelector", "exact": "fibers"}}]}]}  # fmt: skip
     made = props.propose_all(project, [ann], comp, "frontier", paper=ctx.paper_context(project))
     system = seen[0][0]["content"]

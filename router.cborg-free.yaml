@@ -1,13 +1,13 @@
-# LiteLLM Router for glossy-tex using only CBorg's lab-hosted models (no per-token cost).
+# LiteLLM Router for proef using only CBorg's lab-hosted models (no per-token cost).
 #   export CBORG_API_KEY=...         # your personal CBorg key
-#   EDITOR_ROUTER=editor/router.cborg-free.yaml ./start_all.sh
+#   EDITOR_ROUTER=router.cborg-free.yaml ./start_all.sh
 #
 # Every model uses the "lbl/" form of its CBorg alias: the request runs on the Lab's own GPUs
 # and never falls back to a cloud endpoint. If an on-prem model is down for maintenance the
 # request fails, and the fallbacks below try the next on-prem model.
 #
 # The cborg-* aliases are floating: CBorg moves them to newer models over time. Rerun
-#   glossy-tex bench --router editor/router.cborg-free.yaml --repeats 3
+#   proef bench --router router.cborg-free.yaml --repeats 3
 # after a change and set "default" to the alias that edits best.
 default: ultra
 # vLLM caches repeated prefixes by itself; the explicit markers are for Anthropic models only.

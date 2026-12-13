@@ -8,10 +8,10 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from glossy_tex import repeats as rp
-from glossy_tex.projects import ProjectStore
-from glossy_tex.regions import Paper
-from glossy_tex.server import Settings, create_app
+from tegel_proef import repeats as rp
+from tegel_proef.projects import ProjectStore
+from tegel_proef.regions import Paper
+from tegel_proef.server import Settings, create_app
 
 
 def test_substitutions_are_word_level():
@@ -77,10 +77,10 @@ def test_accepting_an_edit_suggests_its_repeats_checked_and_grouped(tmp_path: Pa
     f.write_text("A phloem cap.\n\nThe phloem toward the outside.\n\nMore phloem inside.\n")
     p.commit("three phloems")
     a = f.read_text().index("phloem")
-    t = {"glossy:kind": "source", "source": "sections/anatomy.tex", "selector": [
+    t = {"stem:kind": "source", "source": "sections/anatomy.tex", "selector": [
         {"type": "TextPositionSelector", "start": a, "end": a + 6}, {"type": "TextQuoteSelector", "exact": "phloem"}]}  # fmt: skip
-    ann = {"id": "urn:glossy:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": "call it sieve tissue"},
-           "target": [t], "glossy:utterance": {"id": "u1", "text": "call it sieve tissue"}}  # fmt: skip
+    ann = {"id": "urn:stem:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": "call it sieve tissue"},
+           "target": [t], "stem:utterance": {"id": "u1", "text": "call it sieve tissue"}}  # fmt: skip
     (prop,) = c.post("/projects/paper/annotations", json={"annotations": [ann]}).json()["proposals"]
     out = c.post(f"/projects/paper/proposals/{prop['id']}/accept").json()
     assert out["suggesting"] is True
@@ -103,7 +103,7 @@ def test_unchecked_repeats_batch_accept_in_one_commit(tmp_path: Path):
     accepted = {"id": "a1", "instruction": "British spelling", "edits": [{"old": "The fibers", "new": "The fibres"}]}
     made = rp.suggest(p, accepted)  # no model: unchecked
     assert {r["confidence"] for r in made} == {"medium"} and len(made) == 3
-    from glossy_tex import proposals as props
+    from tegel_proef import proposals as props
 
     out = props.accept_group(p, made[0]["group"])
     assert out["accepted"] == 3 and out["left"] == 0

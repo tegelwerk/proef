@@ -1,14 +1,14 @@
-// Push-to-talk through a GLOSSY server (proxied at /glossy): one session per
+// Push-to-talk through a stem server (proxied at /stem): one session per
 // open project. Each released clip is uploaded with the pointer events around
-// it; GLOSSY transcribes it, links "this"/"these" to what was pointed at, and
+// it; stem transcribes it, links "this"/"these" to what was pointed at, and
 // splits it into clauses. onResult gets all three.
 
-import { ClockSync } from "@glossy/clients/clock.js";
-import { PushToTalk } from "@glossy/clients/recorder.js";
-import { Uploader, MemoryStorage } from "@glossy/clients/uploader.js";
-import { ResultStream } from "@glossy/clients/stream.js";
-import { EventLogger } from "@glossy/clients/events.js";
-import { mockMicrophone } from "@glossy/clients/mock.js";
+import { ClockSync } from "@stem/clients/clock.js";
+import { PushToTalk } from "@stem/clients/recorder.js";
+import { Uploader, MemoryStorage } from "@stem/clients/uploader.js";
+import { ResultStream } from "@stem/clients/stream.js";
+import { EventLogger } from "@stem/clients/events.js";
+import { mockMicrophone } from "@stem/clients/mock.js";
 
 export type Word = { word: string; start_ms?: number; end_ms?: number };
 export type Clause = { index: number; text: string; links: number[] };
@@ -32,7 +32,7 @@ type Options = {
   onError: (msg: string) => void;
   // called when the key goes down: snapshot selections etc.; may log events
   pressContext: () => Record<string, unknown>;
-  // text to "say" instead of using the microphone (GLOSSY server started with --mock)
+  // text to "say" instead of using the microphone (stem server started with --mock)
   mockSpeech?: () => string;
 };
 
@@ -51,7 +51,7 @@ export class VoiceSession {
   constructor(private opt: Options) {}
 
   static base(): string {
-    return `${location.origin}/glossy`;
+    return `${location.origin}/stem`;
   }
 
   async open(): Promise<void> {
@@ -60,9 +60,9 @@ export class VoiceSession {
     const r = await fetch(`${base}/sessions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ name: `glossy-tex: ${this.opt.project}`, metadata: { app: "glossy-tex", project: this.opt.project } }),
+      body: JSON.stringify({ name: `proef: ${this.opt.project}`, metadata: { app: "proef", project: this.opt.project } }),
     });
-    if (!r.ok) throw new Error(`GLOSSY server: ${r.status} ${r.statusText}`);
+    if (!r.ok) throw new Error(`stem server: ${r.status} ${r.statusText}`);
     const session = await r.json();
     this.sessionId = session.session_id;
     const common = { baseUrl: base, sessionId: this.sessionId, token };

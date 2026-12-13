@@ -1,6 +1,6 @@
-"""How much of the paper the model sees with each request: ``glossy-context.yaml``.
+"""How much of the paper the model sees with each request: ``proef-context.yaml``.
 
-An ordinary file of the paper, next to ``glossy-style.md``: edit it in the
+An ordinary file of the paper, next to ``proef-style.md``: edit it in the
 editor or on the Paper page, and it is versioned with the paper. Missing keys
 take their defaults; values out of range are clamped, unknown keys ignored.
 """
@@ -14,7 +14,7 @@ import yaml
 
 from .projects import Project
 
-CONFIG_FILE = "glossy-context.yaml"
+CONFIG_FILE = "proef-context.yaml"
 
 # name: (default, minimum, maximum) for numbers; booleans and strings have no range
 DEFAULTS: dict[str, dict[str, Any]] = {
@@ -79,7 +79,7 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("sweep", "max_chars"): (10000, 2000000),
 }
 
-TEMPLATE = """# What the model is told about this paper with each request (GLOSSY TeX).
+TEMPLATE = """# What the model is told about this paper with each request (proef).
 # Edit here or under Paper -> Context. Missing keys take their defaults.
 
 model:
@@ -87,7 +87,7 @@ model:
                              # a browser can still pick another one in Settings
 
 house_style:
-  enabled: {house_style[enabled]}        # send glossy-style.md
+  enabled: {house_style[enabled]}        # send proef-style.md
 
 map:
   enabled: {map[enabled]}        # outline, figures, equations, macros, bibliography
@@ -128,7 +128,7 @@ repeats:                     # after an accepted edit, the same change elsewhere
   max: {repeats[max]}                 # suggestions per accepted edit
   model: "{repeats[model]}"              # router alias for the check (empty: fast, else the paper's edit model)
 
-rules:                       # house-style rules (glossy-style.md) and plain checks, on changed sections
+rules:                       # house-style rules (proef-style.md) and plain checks, on changed sections
   auto: {rules[auto]}           # after a compile, check the sections that changed
   model: "{rules[model]}"              # router alias (empty: the paper's edit model)
   max_per_section: {rules[max_per_section]}

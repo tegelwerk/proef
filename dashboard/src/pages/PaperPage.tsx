@@ -1,5 +1,5 @@
 // Everything the model uses about this paper, kept with the paper: settings
-// (glossy-context.yaml), house style (glossy-style.md), summaries, and a view of
+// (proef-context.yaml), house style (proef-style.md), summaries, and a view of
 // what is sent with each remark.
 
 import { Paper } from "@blueskyproject/finch";
@@ -53,7 +53,7 @@ export function PaperStyle() {
         {c.style_file ? (
           <button className="link" onClick={() => open(c.style_file!)}>Edit {c.style_file}</button>
         ) : (
-          "These are the defaults: create glossy-style.md in the project to change them."
+          "These are the defaults: create proef-style.md in the project to change them."
         )}
       </p>
       <RuleList project={ed.project.name} />
@@ -203,10 +203,10 @@ function SummaryList({ project, initial }: { project: string; initial: SummarySt
   );
 }
 
-// the fields of glossy-context.yaml, in the order and words of the form
+// the fields of proef-context.yaml, in the order and words of the form
 const FIELDS: { group: string; title: string; help: string; keys: { key: string; label: string; unit?: string }[] }[] = [
   { group: "model", title: "Model", help: "proposes the edits; a browser can pick another in Settings", keys: [{ key: "edits", label: "edits by" }] },
-  { group: "house_style", title: "House style", help: "send glossy-style.md", keys: [{ key: "enabled", label: "on" }] },
+  { group: "house_style", title: "House style", help: "send proef-style.md", keys: [{ key: "enabled", label: "on" }] },
   { group: "map", title: "Map of the paper", help: "outline, figures, equations, macros, bibliography", keys: [{ key: "enabled", label: "on" }, { key: "max_chars", label: "at most", unit: "characters" }] },
   {
     group: "summaries",

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from glossy_tex.llm import RouterLLM, strip_cache_control, strip_thinking
+from tegel_proef.llm import RouterLLM, strip_cache_control, strip_thinking
 
 pytest.importorskip("litellm")
 

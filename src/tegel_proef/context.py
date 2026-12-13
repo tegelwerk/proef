@@ -2,7 +2,7 @@
 
 Three layers, most stable first (the first two form the cached prefix):
 
-1. house style: ``glossy-style.md`` in the project, written by the author;
+1. house style: ``proef-style.md`` in the project, written by the author;
 2. paper map: title, abstract, section outline with labels, figures and
    tables with their printed numbers and captions, equation labels, macros
    and the bibliography (key, first author, year, title), in document order
@@ -18,11 +18,11 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from glossy import latex as lx
+from tegel_proef import latex as lx
 
 from .projects import Project
 
-STYLE_FILE = "glossy-style.md"
+STYLE_FILE = "proef-style.md"
 DEFAULT_STYLE = """# House style for this paper
 
 The model follows these rules in every edit it proposes. Edit them freely;
@@ -313,7 +313,7 @@ def decisions(p: Project, n: int = 8) -> str:
 
 
 def paper_context(p: Project, cache: bool = True) -> lx.PaperContext:
-    """The layers glossy-context.yaml asks for."""
+    """The layers proef-context.yaml asks for."""
     from . import ctxconfig, summaries
 
     cfg = ctxconfig.load(p)

@@ -23,7 +23,7 @@ const COMMANDS: Record<string, "accept" | "dismiss" | "skip" | "why" | "undo"> =
   dismiss: "dismiss", no: "dismiss", reject: "dismiss", "dismiss it": "dismiss",
   why: "why", "why that": "why", "why this": "why",
 };
-const VIEW_KEY = "glossy-tex-view";
+const VIEW_KEY = "proef-view";
 
 export default function WritePage() {
   const ed = useEditor();
@@ -149,7 +149,7 @@ export default function WritePage() {
     if (!project) return;
     let closed = false;
     const v = new VoiceSession({
-      token: settings.glossyToken,
+      token: settings.stemToken,
       key: settings.pushKey,
       project: project.name,
       onStart: () => setVoiceState("recording"),
@@ -191,7 +191,7 @@ export default function WritePage() {
       },
       (err: Error) => {
         setVoiceState("error");
-        setVoiceMsg(`${err.message}. Is the GLOSSY server running (glossy serve) and proxied at /glossy?`);
+        setVoiceMsg(`${err.message}. Is the stem server running (stem serve) and proxied at /stem?`);
       },
     );
     return () => {
@@ -199,7 +199,7 @@ export default function WritePage() {
       v.close();
       setVoice(null);
     };
-  }, [project, settings.glossyToken, settings.pushKey, onResult]);
+  }, [project, settings.stemToken, settings.pushKey, onResult]);
 
   // ---- jumps between source and PDF ---------------------------------------------------
   useEffect(() => {
@@ -393,7 +393,7 @@ export default function WritePage() {
             <PdfPane
               ref={pdf}
               url={api.pdfUrl(project.name, ed.pdfVersion)}
-              source={`glossy-tex:${project.name}/${project.main.replace(/\.tex$/, ".pdf")}`}
+              source={`proef:${project.name}/${project.main.replace(/\.tex$/, ".pdf")}`}
               logger={voice?.logger as never}
               zoom={zoom}
               boxes={boxes}

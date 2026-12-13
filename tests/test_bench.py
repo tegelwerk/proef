@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 
-from glossy_tex import bench
+from tegel_proef import bench
 
 # An oracle that answers each task as a careful editor would, from the source window it is shown.
 ANSWERS = {

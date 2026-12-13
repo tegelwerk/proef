@@ -10,11 +10,11 @@ the whole source go to the model in one request. It answers with
   renamed in one place, a spelling, notation, a claim restated elsewhere); each
   becomes an ordinary proposal in Review, accepted or rejected on its own;
 - rules: standing preferences the changes show; each becomes a proposal that
-  adds one line under "## Learned from edits" in glossy-style.md, so accepting
+  adds one line under "## Learned from edits" in proef-style.md, so accepting
   it shapes every later edit.
 
 It runs when asked (Review → Look over recent changes) and, if
-glossy-context.yaml says so, by itself every N accepted edits, in the background.
+proef-context.yaml says so, by itself every N accepted edits, in the background.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import time
 import uuid
 from typing import Any
 
-from glossy import latex as lx
+from tegel_proef import latex as lx
 
 from . import ctxconfig
 from .context import DEFAULT_STYLE, STYLE_FILE
@@ -326,7 +326,7 @@ def _place(p: Project, rec: dict[str, Any], rel: str, src: str, edit: dict[str, 
 
 
 def _ensure_learned(p: Project) -> str:
-    """glossy-style.md with its "Learned from edits" heading, added (and committed) if missing."""
+    """proef-style.md with its "Learned from edits" heading, added (and committed) if missing."""
     f = p.root / STYLE_FILE
     text = f.read_text(errors="replace") if f.exists() else DEFAULT_STYLE
     if LEARNED not in text:

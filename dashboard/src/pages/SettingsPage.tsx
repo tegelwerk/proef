@@ -14,7 +14,7 @@ const KEYS = [
 export default function SettingsPage() {
   const ed = useEditor();
   const { settings: s, setSettings, config } = ed;
-  const [glossy, setGlossy] = useState<string>("checking…");
+  const [stem, setStem] = useState<string>("checking…");
   const [paperModel, setPaperModel] = useState<string | null>(null);
   useEffect(() => {
     if (ed.project) api.contextConfig(ed.project.name).then((v) => setPaperModel(String(v.config.model?.edits || "")), () => setPaperModel(null));
@@ -22,18 +22,18 @@ export default function SettingsPage() {
 
   useEffect(() => {
     fetch(`${VoiceSession.base()}/health`).then(
-      async (r) => setGlossy(r.ok ? `reachable (${JSON.stringify(await r.json().catch(() => ({})))})` : `answered ${r.status}`),
-      () => setGlossy("not reachable"),
+      async (r) => setStem(r.ok ? `reachable (${JSON.stringify(await r.json().catch(() => ({})))})` : `answered ${r.status}`),
+      () => setStem("not reachable"),
     );
   }, []);
 
   return (
     <Paper size="full" title="Settings for this browser">
-      {ed.configError && <div className="error">Editor API not reachable at /api: {ed.configError}. Start it with <code>glossy-tex serve</code>.</div>}
+      {ed.configError && <div className="error">Editor API not reachable at /api: {ed.configError}. Start it with <code>proef serve</code>.</div>}
       <section className="setup">
-        <h3>Push-to-talk (GLOSSY)</h3>
+        <h3>Push-to-talk (stem)</h3>
         <div className="muted small">
-          Served through this page at /glossy, proxied to {config?.glossy.url || "the GLOSSY server"} ({glossy}).
+          Served through this page at /stem, proxied to {config?.stem.url || "the stem server"} ({stem}).
         </div>
         <label>
           Hold to talk
@@ -42,15 +42,15 @@ export default function SettingsPage() {
           </select>
         </label>
         <label>
-          GLOSSY token
-          <input value={s.glossyToken} onChange={(e) => setSettings({ glossyToken: e.target.value })} />
+          stem token
+          <input value={s.stemToken} onChange={(e) => setSettings({ stemToken: e.target.value })} />
         </label>
 
         <label>
           Mock speech (leave empty to use the microphone)
           <input value={s.mockSpeech} onChange={(e) => setSettings({ mockSpeech: e.target.value })} placeholder="this should say fibres" />
         </label>
-        <div className="muted small">For trying the loop without a microphone: needs a GLOSSY server started with <code>--mock</code>.</div>
+        <div className="muted small">For trying the loop without a microphone: needs a stem server started with <code>--mock</code>.</div>
 
         <h3>Model</h3>
         <label>

@@ -1,4 +1,4 @@
-# LiteLLM Router for glossy-tex. Copy to router.yaml and edit.
+# LiteLLM Router for proef. Copy to router.yaml and edit.
 # Keys are read from the environment ("os.environ/NAME"), never stored here.
 default: frontier
 # Cache the stable part of each request (rules, house style, paper map): Anthropic models

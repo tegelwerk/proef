@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from glossy_tex.llm import MockLLM, RouterLLM
-from glossy_tex.projects import Conflict, ProjectError, ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef.llm import MockLLM, RouterLLM
+from tegel_proef.projects import Conflict, ProjectError, ProjectStore
+from tegel_proef.server import Settings, create_app
 
 HAVE_TEX = all(shutil.which(t) for t in ("latexmk", "pdflatex", "bibtex", "synctex", "pdftotext"))
 needs_tex = pytest.mark.skipif(not HAVE_TEX, reason="needs TeX Live (latexmk, bibtex, synctex) and pdftotext")
@@ -141,8 +141,8 @@ def test_compile_synctex_and_voice_edits_end_to_end(app_and_llm) -> None:
     pdf_text = {
         "type": "Annotation",
         "body": {"type": "TextualBody", "value": "this should say fibres,"},
-        "glossy:utterance": {"text": utter},
-        "target": [{"glossy:kind": "text", "selector": [
+        "stem:utterance": {"text": utter},
+        "target": [{"stem:kind": "text", "selector": [
             {"type": "FragmentSelector", "value": "page=1",
              "refinedBy": {"type": "TextQuoteSelector", "exact": "fibers", "prefix": "A cap of sclerenchyma ", "suffix": " sits outside"}},
             {"type": "FragmentSelector", "value": f"page=1&viewrect={x0},{y0},{x1 - x0},{y1 - y0}"}]}],
@@ -150,8 +150,8 @@ def test_compile_synctex_and_voice_edits_end_to_end(app_and_llm) -> None:
     figure = {
         "type": "Annotation",
         "body": {"type": "TextualBody", "value": "and this figure needs a scale bar"},
-        "glossy:utterance": {"text": utter},
-        "target": [{"glossy:kind": "figure", "glossy:figure": {"id": "fig:1", "number": "1"},
+        "stem:utterance": {"text": utter},
+        "target": [{"stem:kind": "figure", "stem:figure": {"id": "fig:1", "number": "1"},
                     "selector": [{"type": "FragmentSelector", "value": "page=1&viewrect=200,150,150,150"}]}],
     }  # fmt: skip
     # and a selection made in the source editor
@@ -161,7 +161,7 @@ def test_compile_synctex_and_voice_edits_end_to_end(app_and_llm) -> None:
     source = {
         "type": "Annotation",
         "body": {"type": "TextualBody", "value": "make this shorter"},
-        "target": [{"glossy:kind": "source", "source": "main.tex", "selector": [
+        "target": [{"stem:kind": "source", "source": "main.tex", "selector": [
             {"type": "TextPositionSelector", "start": s0, "end": s0 + len(sel)},
             {"type": "TextQuoteSelector", "exact": sel}]}],
     }  # fmt: skip
@@ -203,7 +203,7 @@ def test_proposal_conflicts_when_the_file_changed_underneath(app_and_llm) -> Non
     main = (root / "main.tex").read_text()
     sel = "Voice annotation lets an expert name tissues while pointing at them."
     s0 = main.index(sel)
-    ann = {"body": {"value": "make this shorter"}, "target": [{"glossy:kind": "source", "source": "main.tex",
+    ann = {"body": {"value": "make this shorter"}, "target": [{"stem:kind": "source", "source": "main.tex",
            "selector": [{"type": "TextPositionSelector", "start": s0, "end": s0 + len(sel)}, {"type": "TextQuoteSelector", "exact": sel}]}]}  # fmt: skip
     prop = c.post("/projects/p2/annotations", json={"annotations": [ann]}).json()["proposals"][0]
     f = c.get("/projects/p2/file", params={"path": "main.tex"}).json()
@@ -237,13 +237,13 @@ def test_token_is_enforced_when_set(tmp_path: Path) -> None:
 
 def _two_clauses_same_sentence(utter: str) -> list[dict]:
     def t(q):
-        return {"glossy:kind": "text", "selector": [{"type": "FragmentSelector", "value": "page=1",
+        return {"stem:kind": "text", "selector": [{"type": "FragmentSelector", "value": "page=1",
                        "refinedBy": {"type": "TextQuoteSelector", "exact": q}}]}  # fmt: skip
 
     u = {"id": "u1", "text": utter}
     return [
-        {"id": "a0", "body": {"value": "this should say fibres,"}, "glossy:utterance": u, "target": [t("fibers")]},
-        {"id": "a1", "body": {"value": "and end this sentence after bundles"}, "glossy:utterance": u,
+        {"id": "a0", "body": {"value": "this should say fibres,"}, "stem:utterance": u, "target": [t("fibers")]},
+        {"id": "a1", "body": {"value": "and end this sentence after bundles"}, "stem:utterance": u,
          "target": [t("of most bundles")]},
     ]  # fmt: skip
 

@@ -5,20 +5,15 @@
 \usepackage{graphicx}
 \newcommand{\vv}{\textit{Vitis vinifera}}
 \title{Petiole anatomy for micro-CT annotation}
-\author{GLOSSY editor template}
+\author{stem sample}
 \date{}
 \begin{document}
 \maketitle
 
-\begin{abstract}
-Micro-CT shows the inner anatomy of the grapevine petiole in three dimensions.
-We describe its tissues for voice-driven annotation and the imaging used to see them.
-\end{abstract}
-
 \section{Introduction}
 Micro-CT gives three-dimensional views of the petiole of \vv{} without sectioning. % a comment the PDF never shows
 Annotating these volumes by hand is slow, and the classes that matter
-(phloem, xylem, collenchyma and the rest) are easy to confuse~\cite{esau,evert}.
+(phloem, xylem, collenchyma and the rest) are easy to confuse~\cite{esau}.
 Voice annotation lets an expert name tissues while pointing at them.
 
 \input{sections/anatomy}
@@ -36,6 +31,7 @@ Figure~\ref{fig:vessels} shows the spread of vessel diameters in one petiole.
   \label{fig:vessels}
 \end{figure}
 
-\bibliographystyle{plain}
-\bibliography{refs}
+\begin{thebibliography}{1}
+\bibitem{esau} K.~Esau, \emph{Anatomy of Seed Plants}, 2nd ed., Wiley, 1977.
+\end{thebibliography}
 \end{document}

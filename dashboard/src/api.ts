@@ -160,7 +160,7 @@ export type Config = {
   templates: string[];
   tex: Record<string, boolean>;
   llm: { mock: boolean; default: string; aliases: { alias: string; model: string }[] };
-  glossy: { url: string; token: string };
+  stem: { url: string; token: string };
 };
 export type SourceHit = { path: string; line: number; column: number };
 export type PdfBox = { page: number; x: number; y: number; w: number; h: number };

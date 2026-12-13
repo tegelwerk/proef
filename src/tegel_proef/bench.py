@@ -12,7 +12,7 @@ scored on:
 - intact: LaTeX commands, citations and labels outside the request survive;
 - seconds per reply.
 
-Run it on your own machine with your keys: ``glossy-tex bench --router
+Run it on your own machine with your keys: ``proef bench --router
 router.yaml``. Nothing is written to any project.
 """
 
@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from glossy import latex as lx
+from tegel_proef import latex as lx
 
 from .llm import Complete
 from .projects import ProjectStore

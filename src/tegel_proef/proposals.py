@@ -4,14 +4,14 @@ The browser sends W3C Web Annotations, one per clause of what was said. Each
 target becomes a request:
 
 - text in the PDF (page + quote, with its position): SyncTeX and the quote
-  find the source characters (glossy.latex.locate);
+  find the source characters (tegel_proef.latex.locate);
 - a figure or a box in the PDF: the figure environment through the .aux
   labels, or a source line through SyncTeX;
-- a selection in the source editor ("glossy:kind": "source"): the characters
+- a selection in the source editor ("stem:kind": "source"): the characters
   are known already; the quote is checked against the current file.
 
-Two more kinds of target are not places: an Inbox item ("glossy:kind":
-"inbox") is material to write from, and the editor cursor ("glossy:kind":
+Two more kinds of target are not places: an Inbox item ("stem:kind":
+"inbox") is material to write from, and the editor cursor ("stem:kind":
 "cursor") is where new text may go. A remark that marked no place names one
 ("summarize section 2"); regions.py finds it and writes the whole region.
 Large selections, summarize/expand/rewrite requests and anything written from
@@ -34,7 +34,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from glossy import latex as lx
+from tegel_proef import latex as lx
 
 from . import inbox
 from . import regions as rg
@@ -81,15 +81,15 @@ def _requests(p: Project, ann: dict[str, Any]) -> list[tuple[lx.Request | None, 
     """(request, span, error) for every target of one annotation."""
     body = ann.get("body") or {}
     instruction = body.get("value", "") if isinstance(body, dict) else str(body)
-    utterance = (ann.get("glossy:utterance") or {}).get("text", "")
+    utterance = (ann.get("stem:utterance") or {}).get("text", "")
     targets = ann.get("target") or []
     targets = targets if isinstance(targets, list) else [targets]
     out: list[tuple[lx.Request | None, lx.SourceSpan | None, str | None]] = []
     pdf_targets = []
     for t in targets:
-        if t.get("glossy:kind") in NOT_PLACES:
+        if t.get("stem:kind") in NOT_PLACES:
             continue
-        if t.get("glossy:kind") == "source":
+        if t.get("stem:kind") == "source":
             r = _source_request(p, t, instruction, utterance)
             out.append((None, None, r) if isinstance(r, str) else (r[0], r[1], None))
         else:
@@ -126,10 +126,10 @@ def _targets(ann: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _material_ids(p: Project, anns: list[dict[str, Any]], said: str) -> list[str]:
     ids = [
-        str(t.get("glossy:item") or "")
+        str(t.get("stem:item") or "")
         for a in anns
         for t in _targets(a)
-        if t.get("glossy:kind") == "inbox" and t.get("glossy:item")
+        if t.get("stem:kind") == "inbox" and t.get("stem:item")
     ]
     return list(dict.fromkeys(ids + inbox.named_in(p, said)))
 
@@ -137,14 +137,14 @@ def _material_ids(p: Project, anns: list[dict[str, Any]], said: str) -> list[str
 def _cursor(anns: list[dict[str, Any]]) -> tuple[str, int] | None:
     for a in anns:
         for t in _targets(a):
-            if t.get("glossy:kind") == "cursor" and t.get("source") is not None:
-                return str(t["source"]), int(t.get("glossy:position") or 0)
+            if t.get("stem:kind") == "cursor" and t.get("source") is not None:
+                return str(t["source"]), int(t.get("stem:position") or 0)
     return None
 
 
 def _group_key(ann: dict[str, Any], k: int) -> str:
     """Annotations of one spoken remark share its utterance (one per clause)."""
-    u = ann.get("glossy:utterance") or {}
+    u = ann.get("stem:utterance") or {}
     return str(u.get("id") or u.get("text") or ann.get("id") or f"#{k}")
 
 
@@ -176,9 +176,7 @@ def propose_all(
         groups.setdefault(_group_key(ann, k), []).append(ann)
 
     for anns in groups.values():
-        utter = (
-            next(((a.get("glossy:utterance") or {}).get("text") for a in anns if a.get("glossy:utterance")), "") or ""
-        )
+        utter = next(((a.get("stem:utterance") or {}).get("text") for a in anns if a.get("stem:utterance")), "") or ""
         clauses = [
             (a.get("body") or {}).get("value", "") if isinstance(a.get("body"), dict) else str(a.get("body", ""))
             for a in anns
@@ -418,7 +416,7 @@ def count(p: Project, recs: list[dict[str, Any]], outcome: str) -> None:
     from . import rules
 
     rules.record(p, recs, outcome)
-    f = p.root / ".glossy-tex" / "suggestion_stats.json"
+    f = p.root / ".proef" / "suggestion_stats.json"
     stats = json.loads(f.read_text()) if f.exists() else {}
     for r in recs:
         row = stats.setdefault(r["source"], {"accepted": 0, "dismissed": 0})
@@ -427,7 +425,7 @@ def count(p: Project, recs: list[dict[str, Any]], outcome: str) -> None:
 
 
 def stats(p: Project) -> dict[str, Any]:
-    f = p.root / ".glossy-tex" / "suggestion_stats.json"
+    f = p.root / ".proef" / "suggestion_stats.json"
     return json.loads(f.read_text()) if f.exists() else {}
 
 

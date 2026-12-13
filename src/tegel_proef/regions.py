@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from glossy import latex as lx
+from tegel_proef import latex as lx
 
 from .context import INCLUDE, LABEL, SECTION, _group, _numbers, _plain
 from .projects import Project

@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from glossy.latex import synctex_edit
+from tegel_proef.latex import synctex_edit
 
 from .projects import Project
 

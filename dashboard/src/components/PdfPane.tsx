@@ -1,15 +1,15 @@
 // The compiled PDF: pages with pdf.js text layers, figure boxes, hover
 // feedback, shift-drag boxes, double-click to jump to the source.
 //
-// Item ids follow GLOSSY's text grounding: "p3/t:120-151" for a text span on
+// Item ids follow stem's text grounding: "p3/t:120-151" for a text span on
 // page 3, "p2/fig:1" for Figure 1, "p2/box:x,y,w,h" for a drawn box (PDF points
 // from the page's top left).
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { SurfaceSet, TextSurface, parseItem } from "@glossy/clients/text.js";
-import { findFigures, figureAt } from "@glossy/clients/pdffigures.js";
+import { SurfaceSet, TextSurface, parseItem } from "@stem/clients/text.js";
+import { findFigures, figureAt } from "@stem/clients/pdffigures.js";
 import type { PdfBox, SourceHit } from "../api";
 
 export type PdfMarker = { id: string; page: number; y: number; kind: "edit" | "flag"; title: string; current: boolean };
@@ -157,7 +157,7 @@ const PdfPane = forwardRef<PdfPaneHandle, Props>(function PdfPane({ url, source,
     return f ? { figure: f.figure as Figure, item: `p${at!.page.n}/${f.figure.id}` } : null;
   };
 
-  // Bind the GLOSSY event logger: clicks and the pointer trace are reported
+  // Bind the stem event logger: clicks and the pointer trace are reported
   // relative to the pages container, and resolved to words or figures.
   useEffect(() => {
     if (!logger || !loaded) return;
@@ -189,7 +189,7 @@ const PdfPane = forwardRef<PdfPaneHandle, Props>(function PdfPane({ url, source,
       if (!set.current) return;
       const c = host.getBoundingClientRect();
       const w = set.current.wordAt(e.clientX - c.left, e.clientY - c.top);
-      paint("glossy-hover", w ? [{ surface: w.surface.id, start: w.start, end: w.end }] : []);
+      paint("stem-hover", w ? [{ surface: w.surface.id, start: w.start, end: w.end }] : []);
       const f = w ? null : figureHit(e.clientX, e.clientY)?.figure || null;
       if (f !== hoverFig) {
         hoverFig?.el?.classList.remove("hover");
@@ -198,7 +198,7 @@ const PdfPane = forwardRef<PdfPaneHandle, Props>(function PdfPane({ url, source,
       }
     };
     const leave = () => {
-      paint("glossy-hover", []);
+      paint("stem-hover", []);
       hoverFig?.el?.classList.remove("hover");
       hoverFig = null;
     };
@@ -302,7 +302,7 @@ const PdfPane = forwardRef<PdfPaneHandle, Props>(function PdfPane({ url, source,
     },
     markLinked(t: Target) {
       if (t.kind === "figure") (t.fig as Figure | undefined)?.el?.classList.add("linked");
-      if (t.kind === "text") paint("glossy-link", [{ surface: t.surface as string, start: t.start as number, end: t.end as number }]);
+      if (t.kind === "text") paint("stem-link", [{ surface: t.surface as string, start: t.start as number, end: t.end as number }]);
     },
     targetFor(l: Link, words: { word: string }[]) {
       if (!set.current) return null;

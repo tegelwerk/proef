@@ -8,10 +8,10 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from glossy_tex import ctxconfig
-from glossy_tex import sweep as sw
-from glossy_tex.projects import ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef import ctxconfig
+from tegel_proef import sweep as sw
+from tegel_proef.projects import ProjectStore
+from tegel_proef.server import Settings, create_app
 
 REPLY = """<follow_up><file>sections/anatomy.tex</file><old>thin cambium</old><new>thin vascular cambium</new><why>vascular cambium in the introduction</why></follow_up>
 <follow_up><file>sections/anatomy.tex</file><old>the</old><new>THE</new><why>ambiguous</why></follow_up>
@@ -75,7 +75,7 @@ def test_follow_ups_and_rules_become_proposals(tmp_path: Path):
     for r in pending:
         assert c.post(f"/projects/paper/proposals/{r['id']}/accept").status_code == 200
     assert "thin vascular cambium" in (p.root / "sections/anatomy.tex").read_text()
-    style = (p.root / "glossy-style.md").read_text()
+    style = (p.root / "proef-style.md").read_text()
     assert '## Learned from edits\n- Say "vascular cambium", not "cambium".\n' in style
     msgs = [h["message"] for h in p.history(10)]
     assert "Save point: changes looked over" in msgs and any(m.startswith("Follow-up:") for m in msgs)
@@ -112,7 +112,7 @@ def test_automatic_look_is_due_after_enough_accepted_edits(tmp_path: Path):
     assert sw.due(p)
     ctxconfig.save(p, {"sweep": {"every": 2, "auto": False}})
     assert not sw.due(p)
-    assert "sweep:" in (p.root / "glossy-context.yaml").read_text()
+    assert "sweep:" in (p.root / "proef-context.yaml").read_text()
 
 
 def test_rule_learning_converges(tmp_path: Path):

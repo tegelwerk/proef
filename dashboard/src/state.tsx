@@ -5,21 +5,21 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, setApiToken, type CompileResult, type Config, type ProjectInfo, type Proposal } from "./api";
 
 export type Settings = {
-  glossyToken: string; // bearer token for the GLOSSY server
+  stemToken: string; // bearer token for the stem server
   pushKey: string; // held to talk: "Alt" (Option on a Mac), "F8", ...
   model: string; // router alias; "" = the server's default
   apiToken: string; // editor API token, if the server requires one
   autoCompile: boolean; // compile after accepting a proposal
-  mockSpeech: string; // if set, "say" this instead of using the microphone (GLOSSY --mock)
+  mockSpeech: string; // if set, "say" this instead of using the microphone (stem --mock)
 };
 
 export type Remark = { id: string; text: string; time: number; status: string; proposals: string[] };
 
-const DEFAULTS: Settings = { glossyToken: "dev", pushKey: "Alt", model: "", apiToken: "", autoCompile: true, mockSpeech: "" };
+const DEFAULTS: Settings = { stemToken: "dev", pushKey: "Alt", model: "", apiToken: "", autoCompile: true, mockSpeech: "" };
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem("glossy-tex-settings") || "{}") };
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem("proef-settings") || "{}") };
   } catch {
     return DEFAULTS;
   }
@@ -96,7 +96,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     setSettingsState((old) => {
       const next = { ...old, ...s };
       try {
-        localStorage.setItem("glossy-tex-settings", JSON.stringify(next));
+        localStorage.setItem("proef-settings", JSON.stringify(next));
       } catch {
         /* storage may be unavailable */
       }
@@ -116,7 +116,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     reopened.current = true;
     let last: string | null = null;
     try {
-      last = localStorage.getItem("glossy-tex-project");
+      last = localStorage.getItem("proef-project");
     } catch {
       /* storage may be unavailable */
     }
@@ -167,7 +167,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const openProject = useCallback(async (name: string) => {
     const info = await api.project(name);
     try {
-      localStorage.setItem("glossy-tex-project", name);
+      localStorage.setItem("proef-project", name);
     } catch {
       /* storage may be unavailable */
     }

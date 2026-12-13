@@ -113,7 +113,7 @@ export default function ModelCalls({ project }: { project: string }) {
         </select>
         <label className="small"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> follow new calls</label>
         <button className="link small" onClick={async () => { await api.clearLlmLog(project); setPick(null); load(); }}>clear the log</button>
-        <span className="muted small">kept on this machine only (.glossy-tex/llm-log.jsonl)</span>
+        <span className="muted small">kept on this machine only (.proef/llm-log.jsonl)</span>
       </div>
       {err && <div className="error small">{err}</div>}
       <div className="calls-split">

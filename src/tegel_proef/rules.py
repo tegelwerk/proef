@@ -1,7 +1,7 @@
 # ruff: noqa: E501  (prompt text and record literals read better unbroken)
 """House-style rules run over the paper, section by section.
 
-The rules are the bullet lines of glossy-style.md (yours, and those learned from
+The rules are the bullet lines of proef-style.md (yours, and those learned from
 edits), plus two plain checks that need no model: long sentences and word echoes.
 A section is checked again only when its text or the rules changed, the same way
 summaries are kept. The model answers with fixes (literal replacements, which
@@ -10,7 +10,7 @@ sees the suggestions of each rule that were dismissed before, as examples of
 what not to suggest.
 
 Each rule keeps a count of kept and dismissed suggestions. A rule mutes itself
-once it has been dismissed often enough and kept rarely (glossy-context.yaml
+once it has been dismissed often enough and kept rarely (proef-context.yaml
 rules.mute_after, rules.mute_below); the House style page shows the counts and
 can mute or unmute any rule by hand. Noise kills this feature, so the model is
 told to leave anything it is unsure of.
@@ -107,7 +107,7 @@ _locks: dict[str, threading.Lock] = {}
 class Rule:
     id: str
     text: str
-    kind: str  # "style" (from glossy-style.md), "check" (plain, no model) or "consistency"
+    kind: str  # "style" (from proef-style.md), "check" (plain, no model) or "consistency"
 
 
 @dataclass

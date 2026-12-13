@@ -1,6 +1,6 @@
 // Outside material for the paper: paste text or drop files (text, Markdown,
 // LaTeX, BibTeX, CSV, PDF). Items stay on this machine, in the project's
-// .glossy-tex/inbox, never committed. Each has a spoken name ("inbox 1").
+// .proef/inbox, never committed. Each has a spoken name ("inbox 1").
 // Clicking an item makes it the material of the next remark: hold the talk key
 // and say "summarize this into the introduction".
 

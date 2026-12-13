@@ -1,11 +1,11 @@
 """Outside material for a paper: pasted text and dropped files.
 
-Items live in ``.glossy-tex/inbox/`` inside the project, which git ignores: they
+Items live in ``.proef/inbox/`` inside the project, which git ignores: they
 stay on this machine and are never committed with the paper. Each has a short
 spoken name ("inbox 1", "inbox 2"), used in remarks ("summarize inbox 2 into
 the introduction"), or is pointed at by clicking it while talking.
 
-Material up to inbox.material_chars (glossy-context.yaml) goes to the model whole. Longer material is
+Material up to inbox.material_chars (proef-context.yaml) goes to the model whole. Longer material is
 condensed first, part by part, into notes that keep numbers, methods, findings
 and citations; the digest is kept next to the item and reused.
 """
@@ -20,7 +20,7 @@ from typing import Any
 
 from .projects import META, Project
 
-MATERIAL_CHARS = 360000  # default (about 100k tokens); glossy-context.yaml inbox.material_chars
+MATERIAL_CHARS = 360000  # default (about 100k tokens); proef-context.yaml inbox.material_chars
 CHUNK_CHARS = 60000
 
 

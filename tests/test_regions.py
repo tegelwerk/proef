@@ -9,10 +9,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from glossy_tex import inbox
-from glossy_tex import regions as rg
-from glossy_tex.projects import ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef import inbox
+from tegel_proef import regions as rg
+from tegel_proef.projects import ProjectStore
+from tegel_proef.server import Settings, create_app
 
 
 class RegionLLM:
@@ -48,11 +48,11 @@ class RegionLLM:
 
 def remark(text: str, targets: list[dict[str, Any]] | None = None, uid: str = "u1") -> dict[str, Any]:
     return {
-        "id": f"urn:glossy:{uid}:0",
+        "id": f"urn:stem:{uid}:0",
         "type": "Annotation",
         "body": {"type": "TextualBody", "value": text},
         "target": targets or [],
-        "glossy:utterance": {"id": uid, "text": text},
+        "stem:utterance": {"id": uid, "text": text},
     }
 
 
@@ -136,7 +136,7 @@ def test_inbox_material_goes_in_its_own_cached_block(env):
     c, p = env(llm)
     item = c.post("/projects/paper/inbox", json={"text": "Reviewer notes: tyloses form in old vessels.\nMore."}).json()
     assert item["name"] == "inbox 1" and item["words"] == 8
-    assert not (p.root / ".glossy-tex/inbox").is_relative_to(p.root / "sections")
+    assert not (p.root / ".proef/inbox").is_relative_to(p.root / "sections")
     (prop,) = c.post(
         "/projects/paper/annotations",
         json={"annotations": [remark("summarize inbox 1 at the end of the anatomy section")]},
@@ -146,7 +146,7 @@ def test_inbox_material_goes_in_its_own_cached_block(env):
     blocks = [b for b in system if "Material supplied" in b["text"]]
     assert blocks and "tyloses form in old vessels" in blocks[0]["text"] and blocks[0].get("cache_control")
     # the inbox stays out of git
-    assert ".glossy-tex/inbox" not in "".join(str(v) for v in p.history(5)[0].values())
+    assert ".proef/inbox" not in "".join(str(v) for v in p.history(5)[0].values())
     assert c.get("/projects/paper/inbox").json()[0]["id"] == item["id"]
     assert c.delete(f"/projects/paper/inbox/{item['id']}").status_code == 200
     assert c.get("/projects/paper/inbox").json() == []
@@ -158,8 +158,8 @@ def test_clicked_inbox_item_and_cursor_here(env):
     src = p.root.joinpath("main.tex").read_text()
     pos = src.index("Annotating these volumes")
     targets = [
-        {"glossy:kind": "inbox", "glossy:item": item["id"]},
-        {"glossy:kind": "cursor", "source": "main.tex", "glossy:position": pos},
+        {"stem:kind": "inbox", "stem:item": item["id"]},
+        {"stem:kind": "cursor", "source": "main.tex", "stem:position": pos},
     ]
     (prop,) = c.post("/projects/paper/annotations", json={"annotations": [remark("put this here", targets)]}).json()[
         "proposals"
@@ -174,7 +174,7 @@ def test_large_selection_is_rewritten_as_a_region(env):
     src = p.root.joinpath("sections/anatomy.tex").read_text()
     a = src.index("The petiole joins")
     b = src.index("tyloses.") + len("tyloses.")
-    t = {"glossy:kind": "source", "source": "sections/anatomy.tex", "selector": [
+    t = {"stem:kind": "source", "source": "sections/anatomy.tex", "selector": [
         {"type": "TextPositionSelector", "start": a, "end": b},
         {"type": "TextQuoteSelector", "exact": src[a:b]},
     ]}  # fmt: skip

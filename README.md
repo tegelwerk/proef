@@ -1,11 +1,13 @@
-# GLOSSY TeX
+# proef
 
-A Finch-based editor for LaTeX projects. Compiles with your local TeX. Select text or point at it in the PDF (or select in the source), hold a key and say what should change. GLOSSY transcribes the remark and links it to what you meant, and a LiteLLM router sends it to a model. The model proposes an edit, which you review as a diff and accept into a git commit.
+*proef*, from the Dutch *drukproef*: the printer's proof an author checks and signs before printing. Part of [tegelwerk](https://github.com/tegelwerk); formerly GLOSSY TeX (the `editor/` folder of phzwart/glossy). Push-to-talk comes from [tegelwerk/stem](https://github.com/tegelwerk/stem).
+
+A Finch-based editor for LaTeX projects. Compiles with your local TeX. Select text or point at it in the PDF (or select in the source), hold a key and say what should change. stem transcribes the remark and links it to what you meant, and a LiteLLM router sends it to a model. The model proposes an edit, which you review as a diff and accept into a git commit.
 
 ```
  browser (Finch app, :5180)
-   ├─ /api    ──► glossy-tex serve   (:8020)  projects, files, latexmk/bibtex, SyncTeX, proposals, LiteLLM router
-   └─ /glossy ──► glossy serve       (:8443)  push-to-talk: transcription, linking, clauses
+   ├─ /api    ──► proef serve   (:8020)  projects, files, latexmk/bibtex, SyncTeX, proposals, LiteLLM router
+   └─ /stem   ──► stem serve    (:8443)  push-to-talk: transcription, linking, clauses
 ```
 
 The browser talks only to the Vite server, which proxies both, so there is no cross-origin setup.
@@ -15,39 +17,44 @@ The browser talks only to the Vite server, which proxies both, so there is no cr
 You need Python 3.10+, Node 20+, and a TeX installation with latexmk, bibtex and synctex. MacTeX has all three; BasicTeX also works after `sudo tlmgr install latexmk`.
 
 ```bash
-# 1. get the code (or git pull in an existing checkout)
-git clone https://github.com/phzwart/glossy && cd glossy
+# 1. get the code: stem and proef side by side (the dashboard uses stem's browser clients from ../stem)
+git clone https://github.com/tegelwerk/stem
+git clone https://github.com/tegelwerk/proef && cd proef
 
-# 2. one Python environment for GLOSSY and the editor
+# 2. one Python environment for stem and the editor
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,mlx,llm]"            # GLOSSY with mlx-whisper (Apple silicon; needs: brew install ffmpeg). Linux/Spark: [dev,whisper,llm]
-pip install -e "./editor[llm]"
-glossy-tex check                           # TeX tools found?
+pip install -e "../stem[mlx]"              # stem with mlx-whisper (Apple silicon; needs: brew install ffmpeg). Linux/Spark: ../stem[whisper]
+pip install -e ".[dev,llm]"
+proef check                                # TeX tools found?
 
 # 3. models: copy the example router and set your key(s)
-cp editor/router.example.yaml editor/router.yaml   # edit aliases/models as you like
-export ANTHROPIC_API_KEY=...                       # and/or OPENAI_API_KEY, ...
-glossy-tex check --router editor/router.yaml
+cp router.example.yaml router.yaml         # edit aliases/models as you like
+export ANTHROPIC_API_KEY=...               # and/or OPENAI_API_KEY, ...
+proef check --router router.yaml
 
 # 4. the dashboard's packages (once)
-cd editor/dashboard && npm install && cd ../..
+cd dashboard && npm install && cd ..
 ```
+
+If stem is checked out elsewhere, set `STEM_CLIENTS` to its `clients/js` folder.
+
+**Coming from GLOSSY TeX?** Rename the projects folder (`mv ~/glossy-tex-projects ~/proef-projects`) or pass `--projects`. Old projects are converted the first time proef opens them: `.glossy-tex/`, `glossy-style.md` and `glossy-context.yaml` are renamed and the change is committed. Environment variables that started with `GLOSSY_` now start with `STEM_`.
 
 Then start everything with one script from the repository root:
 
 ```bash
-./start_all.sh            # Tiled, GLOSSY, the editor API and the dashboard; Ctrl-C stops all
+./start_all.sh            # Tiled, stem, the editor API and the dashboard; Ctrl-C stops all
 ./start_all.sh --check    # only check that everything is installed
 ```
 
-Settings (ports, Tiled data folder, transcriber, router file, projects folder, log folder) are at the top of `start_all.sh`; each can also be overridden for one run, e.g. `GLOSSY_MOCK=1 EDITOR_ROUTER=mock ./start_all.sh`. The CBorg key is taken from `CBORG_API_KEY`, or from `~/.cborg_api_key` (one line, `chmod 600`). Tiled keeps its catalog in `~/glossy-data/tiled`, with an API key generated on first start; logs go to `~/glossy-data/logs`.
+Settings (ports, Tiled data folder, transcriber, router file, projects folder, log folder) are at the top of `start_all.sh`; each can also be overridden for one run, e.g. `STEM_MOCK=1 EDITOR_ROUTER=mock ./start_all.sh`. The CBorg key is taken from `CBORG_API_KEY`, or from `~/.cborg_api_key` (one line, `chmod 600`). Tiled keeps its catalog in `~/stem-data/tiled`, with an API key generated on first start; logs go to `~/stem-data/logs`.
 
 Or run the processes by hand, one per terminal, with the virtual environment active in the first two:
 
 ```bash
-glossy serve --memory --transcriber mlx-whisper --port 8443      # push-to-talk (GLOSSY)
-glossy-tex serve --router editor/router.yaml                     # editor API on :8020
-cd editor/dashboard && npm run dev                               # open http://127.0.0.1:5180
+stem serve --memory --transcriber mlx-whisper --port 8443      # push-to-talk (stem)
+proef serve --router router.yaml                     # editor API on :8020
+cd dashboard && npm run dev                                      # open http://127.0.0.1:5180
 ```
 
 In the browser:
@@ -61,9 +68,9 @@ In the browser:
    - Several remarks in one breath become separate proposals.
 4. **Review:** read each diff, then **Accept** (written, committed, recompiled) or **Reject**. A remark that is a question, not an edit, comes back as a note.
 
-The microphone works on `localhost` without HTTPS. To use the editor from another machine you need HTTPS: put it behind your reverse proxy (Caddy), or run `glossy serve` with `--cert/--key` (see the GLOSSY README).
+The microphone works on `localhost` without HTTPS. To use the editor from another machine you need HTTPS: put it behind your reverse proxy (Caddy), or run `stem serve` with `--cert/--key` (see the stem README).
 
-**Without a microphone or a model key.** Start `glossy serve --memory --mock` and type a sentence into **Settings → Mock speech**; holding the key then "says" that sentence. Start `glossy-tex serve` without `--router` for a mock model that locates the text but proposes nothing.
+**Without a microphone or a model key.** Start `stem serve --memory --mock` and type a sentence into **Settings → Mock speech**; holding the key then "says" that sentence. Start `proef serve` without `--router` for a mock model that locates the text but proposes nothing.
 
 ## The pages
 
@@ -73,17 +80,17 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 | **Write** | source and PDF (TeX, Both or PDF), push-to-talk, Inbox; **Log** in the toolbar opens the compile log, and a failed compile opens it by itself |
 | **Review** | proposed edits, accepted or rejected |
 | **Versions** | the paper's history: every accepted edit, save point, undo and restore; see each version's changes, undo one, or restore the paper to it |
-| **Paper** | what the model knows about this paper, kept with the paper: Context (`glossy-context.yaml`), House style (`glossy-style.md`), Summaries, What is sent |
+| **Paper** | what the model knows about this paper, kept with the paper: Context (`proef-context.yaml`), House style (`proef-style.md`), Summaries, What is sent |
 | **Settings** | this browser: push-to-talk key, tokens, mock speech, auto-compile, a model override; and what the servers report (TeX tools, router aliases) |
 
 ## Where things live
 
 | | |
 | --- | --- |
-| Projects | `~/glossy-tex-projects/<name>` (change with `--projects` or `GLOSSY_TEX_PROJECTS`). Each is a git repository. |
+| Projects | `~/proef-projects/<name>` (change with `--projects` or `STEM_TEX_PROJECTS`). Each is a git repository. |
 | Build output | `<project>/.build/` (PDF, SyncTeX, aux, log). Ignored by git. |
-| Annotations and proposals | `<project>/.glossy-tex/`. Ignored by git, so a paper's history holds only the paper. |
-| Inbox material | `<project>/.glossy-tex/inbox/`. Ignored by git: pasted reviews, notes and PDFs stay on this machine. |
+| Annotations and proposals | `<project>/.proef/`. Ignored by git, so a paper's history holds only the paper. |
+| Inbox material | `<project>/.proef/inbox/`. Ignored by git: pasted reviews, notes and PDFs stay on this machine. |
 | Settings (push key, model alias, mock speech) | This browser's local storage. |
 
 **Overleaf projects.** Clone the project with Overleaf's Git integration, create a project here by copying that folder, and push the commits back when done.
@@ -102,13 +109,13 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 
 ## The model router
 
-`router.yaml` is a LiteLLM Router configuration. Aliases (`frontier`, `fast`) are what the editor asks for. Each paper names its edit model on its **Paper → Context** page (`model.edits` in `glossy-context.yaml`); **Settings** can pick another for this browser only. The same alias listed twice gives fallback and load balancing. A model served by your own LiteLLM proxy (on a Spark, or a lab gateway) is an alias with `litellm_proxy/<model>` and `api_base`. Keys are read from the environment (`os.environ/NAME`), never from the file.
+`router.yaml` is a LiteLLM Router configuration. Aliases (`frontier`, `fast`) are what the editor asks for. Each paper names its edit model on its **Paper → Context** page (`model.edits` in `proef-context.yaml`); **Settings** can pick another for this browser only. The same alias listed twice gives fallback and load balancing. A model served by your own LiteLLM proxy (on a Spark, or a lab gateway) is an alias with `litellm_proxy/<model>` and `api_base`. Keys are read from the environment (`os.environ/NAME`), never from the file.
 
-**Berkeley Lab CBorg.** `router.cborg.yaml` routes everything through CBorg (`export CBORG_API_KEY=...`, then `--router editor/router.cborg.yaml`). CBorg is a LiteLLM proxy, so each model is `litellm_proxy/<CBorg model name>` with `api_base: https://api.cborg.lbl.gov`.
+**Berkeley Lab CBorg.** `router.cborg.yaml` routes everything through CBorg (`export CBORG_API_KEY=...`, then `--router router.cborg.yaml`). CBorg is a LiteLLM proxy, so each model is `litellm_proxy/<CBorg model name>` with `api_base: https://api.cborg.lbl.gov`.
 
-**Free, lab-hosted models.** `router.cborg-free.yaml` uses only CBorg's on-prem models, in their `lbl/` form, so nothing runs on a cloud endpoint. Aliases: `ultra` (cborg-coder-ultra, the default), `coder-max`, `coder`, `deep` (cborg-deepthought) and `fast` (cborg-mini-fast, for routing). If a model is down for maintenance, the router falls back to the next one. These models reason before answering: `reasoning_headroom` adds room for that to every output limit, and reasoning that comes back inline (`<think>…</think>`) is removed. Start with `EDITOR_ROUTER=editor/router.cborg-free.yaml ./start_all.sh`.
+**Free, lab-hosted models.** `router.cborg-free.yaml` uses only CBorg's on-prem models, in their `lbl/` form, so nothing runs on a cloud endpoint. Aliases: `ultra` (cborg-coder-ultra, the default), `coder-max`, `coder`, `deep` (cborg-deepthought) and `fast` (cborg-mini-fast, for routing). If a model is down for maintenance, the router falls back to the next one. These models reason before answering: `reasoning_headroom` adds room for that to every output limit, and reasoning that comes back inline (`<think>…</think>`) is removed. Start with `EDITOR_ROUTER=router.cborg-free.yaml ./start_all.sh`.
 
-**Choosing a model.** `glossy-tex bench --router editor/router.cborg.yaml --repeats 3` runs ten edit tasks on the sample paper through each alias and prints how often the reply was valid, right and left the LaTeX intact, with the median time per reply.
+**Choosing a model.** `proef bench --router router.cborg.yaml --repeats 3` runs ten edit tasks on the sample paper through each alias and prints how often the reply was valid, right and left the LaTeX intact, with the median time per reply.
 
 LiteLLM is capped below 1.96: later releases require `pydantic-settings>=2.14.1`, which Tiled 0.2 does not allow, and both live in one environment here.
 
@@ -116,14 +123,14 @@ LiteLLM is capped below 1.96: later releases require `pydantic-settings>=2.14.1`
 
 Every remark is sent with three layers of context before the source window. **Paper → What is sent** shows them.
 
-1. **House style:** `glossy-style.md` in the project. New projects start with a short default; write your own rules there (voice, sentence length, spelling, constructions to avoid). It is a normal file of the paper: edit it in the editor, and it is versioned with the paper.
+1. **House style:** `proef-style.md` in the project. New projects start with a short default; write your own rules there (voice, sentence length, spelling, constructions to avoid). It is a normal file of the paper: edit it in the editor, and it is versioned with the paper.
 2. **Map of the paper:** built from the sources in the order LaTeX reads them (following `\input`/`\include`). It covers the title, abstract, numbered section outline with file and line, figures and tables with their printed numbers (from the last compile) and captions, numbered equations, the macros you define, and the bibliography (key, first author, year, title). It is rebuilt only when a source file changes, and capped at about 16k characters, with the bibliography cut first.
-3. **Summaries:** a summary of the paper and one of each section, written by the router's summary model (`summary_alias`, else `fast`, else the default) and kept in `.glossy-tex/summaries.json` on this machine. Only a section whose text changed is summarized again, in the background after a compile or an accepted edit; until then the old summary is used and marked as written for an earlier version.
+3. **Summaries:** a summary of the paper and one of each section, written by the router's summary model (`summary_alias`, else `fast`, else the default) and kept in `.proef/summaries.json` on this machine. Only a section whose text changed is summarized again, in the background after a compile or an accepted edit; until then the old summary is used and marked as written for an earlier version.
 4. **Recent decisions:** the last eight edits you accepted or rejected on this paper, so the model follows your lead.
 
 Each request also says **where the passage is**: the section it sits in, with that section's text and the passage marked (or the paragraphs around it when the section is long), so a change fits what comes before and after. Edits still come only from the numbered source window.
 
-**Configuring it.** `glossy-context.yaml` in the project sets every layer: on or off, sizes, the summary model and lengths, the source window, the text around a rewritten region, how many decisions, how much Inbox material goes whole. New projects get the file with the defaults and comments; it is an ordinary file of the paper, versioned with it. **Paper → Context** edits the same file with a form. Missing keys take their defaults, values out of range are clamped, and typos are reported.
+**Configuring it.** `proef-context.yaml` in the project sets every layer: on or off, sizes, the summary model and lengths, the source window, the text around a rewritten region, how many decisions, how much Inbox material goes whole. New projects get the file with the defaults and comments; it is an ordinary file of the paper, versioned with it. **Paper → Context** edits the same file with a form. Missing keys take their defaults, values out of range are clamped, and typos are reported.
 
 **Prompt caching.** Layers 1 and 2 are the stable start of every request and are marked for prompt caching (Anthropic-style `cache_control`, passed through LiteLLM), so repeated remarks reuse them at a fraction of the cost. Each proposal records its token use; the Review page shows, for example, "4.1k tokens in (3.2k from cache)". If you never see "from cache" when using CBorg, caching isn't being passed through for that model. Set `prompt_caching: false` in the router file if a provider rejects the markers.
 
@@ -133,7 +140,7 @@ A selection is not the only way to say what a remark is about.
 
 - **Name it.** With nothing selected, say "summarize section 2", "expand the discussion", "condense the abstract to 150 words", "rewrite the first paragraph of the introduction" or "add a paragraph at the end of section 3.1". Sections are numbered as LaTeX numbers them, following `\input`. A remark that names nothing recognisable goes to a short routing call (the `fast` alias if the router has one) that picks the part from the outline.
 - **Click it.** The **Sections** list on the left of the Write page selects a whole section in the source; then say "summarize this".
-- **The Inbox.** Paste text or drop files (text, Markdown, LaTeX, BibTeX, CSV, PDF) on the **Inbox** tab. Each item gets a spoken name ("inbox 1"). Say "summarize inbox 1 at the end of the introduction", or click an item, put the cursor where the text should go and say "draft a paragraph from this here". Material up to about 360k characters (about 100k tokens; `inbox.material_chars` in `glossy-context.yaml`) goes to the model whole and is cached as its own block, so follow-up remarks about it are cheap. Longer material is condensed part by part first; the digest is kept and reused.
+- **The Inbox.** Paste text or drop files (text, Markdown, LaTeX, BibTeX, CSV, PDF) on the **Inbox** tab. Each item gets a spoken name ("inbox 1"). Say "summarize inbox 1 at the end of the introduction", or click an item, put the cursor where the text should go and say "draft a paragraph from this here". Material up to about 360k characters (about 100k tokens; `inbox.material_chars` in `proef-context.yaml`) goes to the model whole and is cached as its own block, so follow-up remarks about it are cheap. Longer material is condensed part by part first; the digest is kept and reused.
 
 For these, the model writes only the new text of the region; the editor knows the old text, so the edit is exact. The reply's length limit scales with the task, and a region too long to rewrite in one reply is refused with a request to name a subsection. Selections over about 1,500 characters, and "summarize/expand/rewrite this" on a paragraph or more, take the same path.
 
@@ -155,7 +162,7 @@ Nothing is deleted: an undo or a restore is itself a new version, so it can be u
 
 ## Model calls, exactly
 
-Paper → **Model calls** lists every model call of the paper, newest first, filterable by what it was for (edit, region rewrite, routing, compile fix, house style, consistency, look over, repeat check, summaries, Inbox digest). Each shows the messages exactly as sent (every block, with the cache marker where the cached prefix ends), the parameters, the reply exactly as received (reasoning included), reasoning returned separately, and the text the editor then read, with token counts, time and any error. The log is `.glossy-tex/llm-log.jsonl` on this machine, never committed; `llm_log.keep` (300) sets how many calls are kept and `llm_log.enabled` turns it off.
+Paper → **Model calls** lists every model call of the paper, newest first, filterable by what it was for (edit, region rewrite, routing, compile fix, house style, consistency, look over, repeat check, summaries, Inbox digest). Each shows the messages exactly as sent (every block, with the cache marker where the cached prefix ends), the parameters, the reply exactly as received (reasoning included), reasoning returned separately, and the text the editor then read, with token counts, time and any error. The log is `.proef/llm-log.jsonl` on this machine, never committed; `llm_log.keep` (300) sets how many calls are kept and `llm_log.enabled` turns it off.
 
 ## Suggestions: what else should change
 
@@ -164,12 +171,12 @@ Suggestions are proposals nobody asked for: the same object as an edit (a place,
 **They converge.** Accepting a suggestion does not make its section due for another house-style check; only your own edits do. Only spoken edits count toward the automatic look over recent changes. While `suggestions.max_open` (12) are open, background checks pause. Rule learning ends by itself: at `sweep.max_learned` (10) learned rules, or after `sweep.settle_after` (2) looks in a row whose rules you did not keep; a look proposes at most `sweep.max_rules` (2), never one like a rule already learned or one you rejected. Review → Suggestions shows where learning stands, with **learn again**; `sweep.rules: false` freezes it.
 
 - **Repeated changes.** After every accepted edit, its word-level changes ("fibers" → "fibres", `\vv` → `\species`, a renamed term) are searched for across the sources: whole words, outside comments and label, reference and citation keys, the capitalised form too, and not where the new wording is already in place. One call to the `fast` model checks the places in context and keeps those where the same change reads right (high confidence); without a model they are kept unchecked (medium). All repeats of one change form a group: **Accept all** applies them in one commit.
-- **House style over the paper.** After each compile, the sections whose text changed since their last check are checked against every bullet line of `glossy-style.md` (yours and those learned from edits) and two plain checks: sentences over 40 words, and a word repeated in a sentence or the next one (the paper's own frequent terms excepted). The model answers with fixes, or flags where the change needs you (a flag has **Done** and **Dismiss**, no edit). It sees each rule's earlier dismissed suggestions as examples of what not to suggest; the same text is never suggested twice for one rule. Review → **House style** checks on demand; Paper → House style lists every rule with how often its suggestions were kept.
+- **House style over the paper.** After each compile, the sections whose text changed since their last check are checked against every bullet line of `proef-style.md` (yours and those learned from edits) and two plain checks: sentences over 40 words, and a word repeated in a sentence or the next one (the paper's own frequent terms excepted). The model answers with fixes, or flags where the change needs you (a flag has **Done** and **Dismiss**, no edit). It sees each rule's earlier dismissed suggestions as examples of what not to suggest; the same text is never suggested twice for one rule. Review → **House style** checks on demand; Paper → House style lists every rule with how often its suggestions were kept.
 - **Rules that earn their place.** A rule mutes itself once it has been dismissed 4 times and kept under 25% of the time (`rules.mute_after`, `rules.mute_below_percent`); Paper → House style can set any rule always on or muted.
-- **Looking over recent changes.** Review → **Look now** (and by itself every 10 accepted edits) sends the diff since the last look (accepted edits and your own typing), what you asked for and what you rejected, and the whole source. Back come follow-ups elsewhere in the paper, and house-style rules the changes show; a rule, once accepted, is a line under "Learned from edits" in `glossy-style.md` and shapes every later edit.
+- **Looking over recent changes.** Review → **Look now** (and by itself every 10 accepted edits) sends the diff since the last look (accepted edits and your own typing), what you asked for and what you rejected, and the whole source. Back come follow-ups elsewhere in the paper, and house-style rules the changes show; a rule, once accepted, is a line under "Learned from edits" in `proef-style.md` and shapes every later edit.
 - **Consistency.** After every compile: figures and tables never referenced, references to labels that do not exist, acronyms used before their definition, defined twice, or used repeatedly and never defined. These flags resolve themselves when the problem is gone. Review → **Check numbers and claims** reads the whole paper with the model for numbers that disagree (abstract against results) and claims the results do not back.
 - **Stepping through.** On Write, the current item shows under the editor and in place in the source: removed text struck through, added text in green, a flag's passage underlined. Open items are dots in the PDF margin (blue an edit, amber a flag; the current one ringed); click a dot to take that item up. **Tab** accepts and jumps the source and PDF to the next, **Esc** dismisses, **Shift+Tab** skips (not while typing in a field). Or say it: "next" (or "accept", "yes", "done"), "skip", "no" (or "dismiss"), "why" (shows the reason).
-- **Keeping count.** Review shows, per source, how many suggestions were kept, so a source that is mostly dismissed can be turned off (`repeats.enabled`, `sweep.auto` in `glossy-context.yaml`).
+- **Keeping count.** Review shows, per source, how many suggestions were kept, so a source that is mostly dismissed can be turned off (`repeats.enabled`, `sweep.auto` in `proef-context.yaml`).
 
 ## How a remark becomes an edit
 
@@ -185,8 +192,8 @@ The model sees what was said, the span, and the numbered source around it. It mu
 ## Develop
 
 ```bash
-pip install -e "./editor[dev]" && (cd editor && pytest -q)   # backend tests (compile with real TeX when present)
-cd editor/dashboard && npx tsc -b && npx vite build           # type-check and build the dashboard
+pip install -e ".[dev,llm]" && pytest -q                      # backend tests (compile with real TeX when present)
+cd dashboard && npx tsc -b && npx vite build           # type-check and build the dashboard
 ```
 
-The end-to-end browser loop (select in the PDF, talk with mock speech, review, accept, commit) was run in headless Chrome against `glossy serve --mock`, `glossy-tex serve` with a LiteLLM `mock_response` router, and `vite preview`.
+The end-to-end browser loop (select in the PDF, talk with mock speech, review, accept, commit) was run in headless Chrome against `stem serve --mock`, `proef serve` with a LiteLLM `mock_response` router, and `vite preview`.

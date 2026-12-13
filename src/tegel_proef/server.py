@@ -1,8 +1,8 @@
-"""The editor's control API. The Finch app talks to this, and to a GLOSSY
+"""The editor's control API. The Finch app talks to this, and to a stem
 server for push-to-talk; nothing else.
 
 Every route takes the project name; file paths are relative to the project.
-A bearer token is required when one is configured (GLOSSY_TEX_TOKEN).
+A bearer token is required when one is configured (STEM_TEX_TOKEN).
 """
 
 from __future__ import annotations
@@ -35,11 +35,11 @@ from .projects import Conflict, Project, ProjectError, ProjectStore
 
 
 class Settings(BaseModel):
-    projects: str = os.environ.get("GLOSSY_TEX_PROJECTS", "~/glossy-tex-projects")
-    router: str | None = os.environ.get("GLOSSY_TEX_ROUTER")  # YAML path, or "mock"
-    token: str | None = os.environ.get("GLOSSY_TEX_TOKEN")
-    glossy_url: str = os.environ.get("GLOSSY_URL", "http://127.0.0.1:8443")
-    glossy_token: str = os.environ.get("GLOSSY_TOKEN", "dev")
+    projects: str = os.environ.get("STEM_TEX_PROJECTS", "~/proef-projects")
+    router: str | None = os.environ.get("STEM_TEX_ROUTER")  # YAML path, or "mock"
+    token: str | None = os.environ.get("STEM_TEX_TOKEN")
+    stem_url: str = os.environ.get("STEM_URL", "http://127.0.0.1:8443")
+    stem_token: str = os.environ.get("STEM_TOKEN", "dev")
     context_lines: int = 6
 
 
@@ -97,7 +97,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     settings = settings or Settings()
     store = ProjectStore(settings.projects)
     model = llm or load_llm(settings.router)
-    app = FastAPI(title="GLOSSY TeX editor")
+    app = FastAPI(title="proef editor")
 
     def auth(request: Request) -> None:
         if settings.token and request.headers.get("authorization") != f"Bearer {settings.token}":
@@ -120,7 +120,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             "templates": store.templates(),
             "tex": tex.tools(),
             "llm": model.describe(),
-            "glossy": {"url": settings.glossy_url, "token": settings.glossy_token},
+            "stem": {"url": settings.stem_url, "token": settings.stem_token},
         }
 
     @app.get("/projects", dependencies=[Depends(auth)])
@@ -166,7 +166,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             raise HTTPException(404, str(e)) from e
 
     def summarizer(p: Any) -> Any:
-        """The model that writes summaries: glossy-context.yaml summaries.model if the
+        """The model that writes summaries: proef-context.yaml summaries.model if the
         router has that alias, else the router's choice (summary_alias, fast, default)."""
         f = getattr(model, "summary_completer", None)
         if f is None:
@@ -197,7 +197,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         out = tex.compile_project(p)
         out["time"] = time.time()
         with contextlib.suppress(OSError):  # kept, so a reload still shows the problems
-            (p.root / ".glossy-tex" / "last-compile.json").write_text(json.dumps(out))
+            (p.root / ".proef" / "last-compile.json").write_text(json.dumps(out))
         refresh_summaries(p)
         if "errors" in out:  # fixes for problems that are gone are resolved
             out["fixes_resolved"] = cf.stale(p, out["errors"] + out.get("warnings", []))
@@ -220,14 +220,14 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         return llmlog.wrap(p, model.completer(None), None), getattr(model, "default", "")
 
     def _last_consistency(p: Any) -> Any:
-        f = p.root / ".glossy-tex" / "consistency-last.json"
+        f = p.root / ".proef" / "consistency-last.json"
         return json.loads(f.read_text()) if f.exists() else None
 
     def _run_consistency(p: Any) -> dict[str, Any]:
         _consistency_running[p.name] = True
         try:
             out = {"plain": cs.run_plain(p), **cs.run_model(p, *consistency_model(p))}
-            (p.root / ".glossy-tex" / "consistency-last.json").write_text(json.dumps(out))
+            (p.root / ".proef" / "consistency-last.json").write_text(json.dumps(out))
             return out
         finally:
             _consistency_running[p.name] = False
@@ -253,7 +253,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     def last_compile(name: str) -> dict[str, Any]:
         """The last compile's result, and whether a source changed after it."""
         p = project(name)
-        f = p.root / ".glossy-tex" / "last-compile.json"
+        f = p.root / ".proef" / "last-compile.json"
         if not f.exists():
             return {"none": True}
         out = json.loads(f.read_text())
@@ -464,7 +464,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     @app.post("/projects/{name}/annotations", dependencies=[Depends(auth)])
     def annotations(name: str, body: AnnotationBatch) -> dict[str, Any]:
         p = project(name)
-        # this browser's choice, else the paper's (glossy-context.yaml model.edits), else the router's default
+        # this browser's choice, else the paper's (proef-context.yaml model.edits), else the router's default
         paper_alias = ctxconfig.load(p)["model"]["edits"]
         if paper_alias not in getattr(model, "aliases", []):
             paper_alias = ""

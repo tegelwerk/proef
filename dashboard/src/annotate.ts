@@ -1,7 +1,7 @@
 // One spoken result -> W3C Web Annotations, one per clause.
 //
 // Targets per clause:
-// - the PDF things GLOSSY linked to the clause's "this"/"these" (text spans,
+// - the PDF things stem linked to the clause's "this"/"these" (text spans,
 //   figures, drawn boxes);
 // - the source-editor selection held when the key went down, for every
 //   clause that has no PDF target ("make this shorter" with text selected
@@ -32,7 +32,7 @@ function sourceTarget(ed: NonNullable<PressContext["editor"]>): Target {
     kind: "source",
     page: 0,
     label: `${ed.path}:${ed.line} “${ed.text.slice(0, 50)}${ed.text.length > 50 ? "…" : ""}”`,
-    "glossy:kind": "source",
+    "stem:kind": "source",
     source: ed.path,
     selector: [
       { type: "TextPositionSelector", start: ed.from, end: ed.to },
@@ -67,39 +67,39 @@ export function buildAnnotations(r: Result, pdf: PdfPaneHandle | null): Built {
     all.push(...targets);
     annotations.push({
       "@context": "http://www.w3.org/ns/anno.jsonld",
-      id: `urn:glossy:${r.utteranceId}:${k}`,
+      id: `urn:stem:${r.utteranceId}:${k}`,
       type: "Annotation",
       motivation: "editing",
       created: new Date().toISOString(),
       body: { type: "TextualBody", value: c.text, purpose: "editing" },
       target: targets.map((t) =>
         t.kind === "source"
-          ? { "glossy:kind": "source", source: t.source, selector: t.selector }
+          ? { "stem:kind": "source", source: t.source, selector: t.selector }
           : {
               source: t.source,
               selector: t.selector,
-              "glossy:kind": t.kind,
-              ...(t.figure ? { "glossy:figure": t.figure } : {}),
-              "glossy:rects": t.rects,
-              "glossy:link": { word: t.word, word_index: t.word_index, method: t.method, unit: t.unit },
+              "stem:kind": t.kind,
+              ...(t.figure ? { "stem:figure": t.figure } : {}),
+              "stem:rects": t.rects,
+              "stem:link": { word: t.word, word_index: t.word_index, method: t.method, unit: t.unit },
             },
       ),
-      "glossy:utterance": { id: r.utteranceId, text: r.text },
+      "stem:utterance": { id: r.utteranceId, text: r.text },
     });
   });
   const extras: Record<string, unknown>[] = [];
-  if (ctx.inbox) extras.push({ "glossy:kind": "inbox", "glossy:item": ctx.inbox.id, "glossy:name": ctx.inbox.name });
+  if (ctx.inbox) extras.push({ "stem:kind": "inbox", "stem:item": ctx.inbox.id, "stem:name": ctx.inbox.name });
   if (!annotations.length && r.text.trim()) {
-    if (ctx.cursor) extras.push({ "glossy:kind": "cursor", source: ctx.cursor.path, "glossy:position": ctx.cursor.pos });
+    if (ctx.cursor) extras.push({ "stem:kind": "cursor", source: ctx.cursor.path, "stem:position": ctx.cursor.pos });
     annotations.push({
       "@context": "http://www.w3.org/ns/anno.jsonld",
-      id: `urn:glossy:${r.utteranceId}:0`,
+      id: `urn:stem:${r.utteranceId}:0`,
       type: "Annotation",
       motivation: "editing",
       created: new Date().toISOString(),
       body: { type: "TextualBody", value: r.text, purpose: "editing" },
       target: extras,
-      "glossy:utterance": { id: r.utteranceId, text: r.text },
+      "stem:utterance": { id: r.utteranceId, text: r.text },
     });
     return { annotations, targets: all, untargeted: [] };
   }

@@ -7,8 +7,8 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from glossy_tex.projects import ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef.projects import ProjectStore
+from tegel_proef.server import Settings, create_app
 
 
 class EditLLM:
@@ -30,10 +30,10 @@ class EditLLM:
 
 def remark(text: str, rel: str, src: str, quote: str, uid: str) -> dict[str, Any]:
     a = src.index(quote)
-    t = {"glossy:kind": "source", "source": rel, "selector": [
+    t = {"stem:kind": "source", "source": rel, "selector": [
         {"type": "TextPositionSelector", "start": a, "end": a + len(quote)}, {"type": "TextQuoteSelector", "exact": quote}]}  # fmt: skip
-    return {"id": f"urn:glossy:{uid}:0", "type": "Annotation", "body": {"type": "TextualBody", "value": text},
-            "target": [t], "glossy:utterance": {"id": uid, "text": text}}  # fmt: skip
+    return {"id": f"urn:stem:{uid}:0", "type": "Annotation", "body": {"type": "TextualBody", "value": text},
+            "target": [t], "stem:utterance": {"id": uid, "text": text}}  # fmt: skip
 
 
 def setup(tmp_path: Path):

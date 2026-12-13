@@ -7,10 +7,10 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from glossy_tex import ctxconfig
-from glossy_tex import summaries as sm
-from glossy_tex.projects import ProjectStore
-from glossy_tex.server import Settings, create_app
+from tegel_proef import ctxconfig
+from tegel_proef import summaries as sm
+from tegel_proef.projects import ProjectStore
+from tegel_proef.server import Settings, create_app
 
 
 class SumLLM:
@@ -68,12 +68,12 @@ def test_every_edit_request_carries_summaries_and_where_the_passage_is(tmp_path:
     assert c.post("/projects/paper/summaries/refresh?wait=true").json()["paper_status"] == "current"
     src = (tmp_path / "paper/sections/anatomy.tex").read_text()
     a = src.index("thin cambium")
-    t = {"glossy:kind": "source", "source": "sections/anatomy.tex", "selector": [
+    t = {"stem:kind": "source", "source": "sections/anatomy.tex", "selector": [
         {"type": "TextPositionSelector", "start": a, "end": a + 12},
         {"type": "TextQuoteSelector", "exact": src[a : a + 12]},
     ]}  # fmt: skip
-    ann = {"id": "urn:glossy:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": "fix this"},
-           "target": [t], "glossy:utterance": {"id": "u1", "text": "fix this"}}  # fmt: skip
+    ann = {"id": "urn:stem:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": "fix this"},
+           "target": [t], "stem:utterance": {"id": "u1", "text": "fix this"}}  # fmt: skip
     c.post("/projects/paper/annotations", json={"annotations": [ann]})
     system = llm.edit_requests[-1][0]["content"]
     cached = [b for b in system if b.get("cache_control")]
@@ -108,7 +108,7 @@ def test_config_file_and_endpoint(tmp_path: Path):
     c = TestClient(create_app(Settings(projects=str(tmp_path), router=None), llm=llm))  # type: ignore[arg-type]
     c.post("/projects", json={"name": "paper", "template": "article"})
     p = ProjectStore(str(tmp_path)).get("paper")
-    assert (p.root / "glossy-context.yaml").exists()  # new projects get the defaults, commented
+    assert (p.root / "proef-context.yaml").exists()  # new projects get the defaults, commented
     got = c.get("/projects/paper/context-config").json()
     assert got["config"]["summaries"]["section_words"] == 90 and got["problems"] == []
     r = c.put(
@@ -118,12 +118,12 @@ def test_config_file_and_endpoint(tmp_path: Path):
         },
     ).json()
     assert r["config"]["summaries"]["section_words"] == 400 and r["config"]["summaries"]["enabled"] is False
-    text = (p.root / "glossy-context.yaml").read_text()
+    text = (p.root / "proef-context.yaml").read_text()
     assert "section_words: 400" in text and "# a summary of the paper" in text
     ctx = c.get("/projects/paper/context").json()
     assert ctx["paper"] == ""  # map and summaries both off
     # a hand-edited file with a typo still loads, with the problem reported
-    (p.root / "glossy-context.yaml").write_text("decisions:\n  count: 3\n  cout: 4\n")
+    (p.root / "proef-context.yaml").write_text("decisions:\n  count: 3\n  cout: 4\n")
     got = c.get("/projects/paper/context-config").json()
     assert got["config"]["decisions"]["count"] == 3 and got["problems"] == ["unknown key decisions.cout"]
 
@@ -151,8 +151,8 @@ def test_paper_model_is_used_unless_the_browser_picks_another(tmp_path: Path):
     llm.completer = completer  # type: ignore[method-assign]
     c = TestClient(create_app(Settings(projects=str(tmp_path), router=None), llm=llm))  # type: ignore[arg-type]
     c.post("/projects", json={"name": "paper", "template": "article"})
-    ann = {"id": "urn:glossy:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": "summarize section 2"},
-           "target": [], "glossy:utterance": {"id": "u1", "text": "summarize section 2"}}  # fmt: skip
+    ann = {"id": "urn:stem:u1:0", "type": "Annotation", "body": {"type": "TextualBody", "value": "summarize section 2"},
+           "target": [], "stem:utterance": {"id": "u1", "text": "summarize section 2"}}  # fmt: skip
     c.post("/projects/paper/annotations", json={"annotations": [ann]})
     c.put("/projects/paper/context-config", json={"config": {"model": {"edits": "other"}}})
     c.post("/projects/paper/annotations", json={"annotations": [ann]})

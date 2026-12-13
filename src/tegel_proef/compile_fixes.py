@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from glossy import latex as lx
+from tegel_proef import latex as lx
 
 from .projects import Project, version_of
 from .regions import Paper

@@ -118,7 +118,7 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
 }
 
 // Look over recent changes: follow-ups elsewhere and house-style rules, on request
-// (and by itself every so many accepted edits, as glossy-context.yaml says)
+// (and by itself every so many accepted edits, as proef-context.yaml says)
 function LookOver({ project, onStarted, proposals }: { project: string; onStarted: () => void; proposals: number }) {
   const [s, setS] = useState<SweepStatus | null>(null);
   const [stats, setStats] = useState<SuggestionState["stats"]>({});

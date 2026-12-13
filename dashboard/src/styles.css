@@ -46,7 +46,7 @@ code { font-size: 12px; }
 .source { border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: white; min-height: 0; }
 .source-editor, .source-editor .cm-editor { height: 100%; }
 .source-editor .cm-scroller { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
-.cm-glossy-flash { background: #fde68a; }
+.cm-stem-flash { background: #fde68a; }
 .pdf { position: relative; min-height: 0; display: flex; flex-direction: column; }
 .pdf-pages { flex: 1; overflow: auto; background: #e9e7e1; border-radius: 8px; padding: 14px; }
 .pdf-status { position: absolute; right: 10px; bottom: 6px; background: #fffc; padding: 0 6px; border-radius: 4px; }
@@ -60,8 +60,8 @@ code { font-size: 12px; }
 .boxdraw { position: absolute; border: 2px solid var(--hot); background: #c2410c14; pointer-events: none; }
 .boxdraw.done { border-style: dashed; }
 .synctex-flash { position: absolute; background: #fde68a88; border-radius: 3px; pointer-events: none; transition: opacity 0.5s; }
-::highlight(glossy-hover) { background-color: #fde68a99; }
-::highlight(glossy-link) { background-color: #93c5fd99; }
+::highlight(stem-hover) { background-color: #fde68a99; }
+::highlight(stem-link) { background-color: #93c5fd99; }
 
 .bottom { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 8px; height: 260px; flex: none; }
 .remarks { overflow: auto; font-size: 13px; border: 1px solid var(--rule); border-radius: 8px; padding: 6px 8px; background: white; }

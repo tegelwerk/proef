@@ -1,6 +1,6 @@
-# LiteLLM Router for glossy-tex using Berkeley Lab's CBorg (itself a LiteLLM proxy).
+# LiteLLM Router for proef using Berkeley Lab's CBorg (itself a LiteLLM proxy).
 #   export CBORG_API_KEY=...         # your personal CBorg key
-#   glossy-tex serve --router editor/router.cborg.yaml
+#   proef serve --router router.cborg.yaml
 # On LBLnet/VPN you can use api-local.cborg.lbl.gov (direct, not through Cloudflare).
 # List the models your key can use:
 #   curl -s https://api.cborg.lbl.gov/v1/models -H "Authorization: Bearer $CBORG_API_KEY" | python3 -m json.tool

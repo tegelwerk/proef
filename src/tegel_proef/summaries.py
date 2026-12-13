@@ -3,7 +3,7 @@ per section, and, for each request, the section a passage sits in.
 
 Summaries are written by a short model call per section (the router's
 ``summary_alias``, else ``fast``, else the default) and kept in
-``.glossy-tex/summaries.json``, keyed by a hash of the section's text. Only
+``.proef/summaries.json``, keyed by a hash of the section's text. Only
 sections whose text changed are summarized again; the paper summary is
 rebuilt from the section summaries. Refreshing runs in the background (after a
 compile, an accepted edit, or a request that found something out of date), so
