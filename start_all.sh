@@ -98,6 +98,20 @@ fi
 
 say "Checking tools"
 proef check ${EDITOR_ROUTER:+--router "$EDITOR_ROUTER"} | sed 's/^/  /' || warn "  (proef check reported a problem; see above)"
+if [ "$STEM_MOCK" != "1" ]; then  # the speech backend, before anything starts
+  case "$STEM_TRANSCRIBER" in
+    mlx-whisper) mod=mlx_whisper extra=mac ;;
+    faster-whisper) mod=faster_whisper extra=linux ;;
+    *) mod="" ;;
+  esac
+  if [ -n "$mod" ]; then
+    if python -c "import $mod" 2>/dev/null; then
+      echo "    speech    $STEM_TRANSCRIBER"
+    else
+      die "speech backend $STEM_TRANSCRIBER is not installed in this environment: pip install -e \".[$extra]\" (or STEM_MOCK=1 ./start_all.sh to type remarks instead)"
+    fi
+  fi
+fi
 [ "$CHECK_ONLY" = "1" ] && { say "Check done."; exit 0; }
 
 # ---- helpers ----------------------------------------------------------------------
