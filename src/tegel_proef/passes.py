@@ -1,0 +1,322 @@
+# ruff: noqa: E501  (prompt text reads better unbroken)
+"""Whole-paper passes: the full source (and, if asked, the compiled PDF) goes to the
+model with one focus, such as a consistency pass or a mock external review. The
+answer is a Markdown report: a summary, action items, and feedback.
+
+Reports live in .proef/passes/ on this machine (<id>.md, with <id>.json for the
+prompt, model, commit and the state of each action item) and in the Tiled edit
+trail when one is configured. The paper's lines are numbered in what is sent, so
+each action item can name file:line and the dashboard can jump there.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import json
+import re
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from . import ctxconfig, trail
+from .projects import META, Project
+
+PRESETS: dict[str, dict[str, str]] = {
+    "consistency": {
+        "label": "Consistency pass",
+        "prompt": (
+            "Do a consistency pass over the whole paper. Check that numbers, symbols, notation, "
+            "terms, units, abbreviations, figure and table references, and claims agree everywhere "
+            "they appear: abstract, introduction, results, figure captions, tables, appendices and "
+            "conclusion. Flag every place where one part says something another part contradicts, "
+            "or uses a different name or symbol for the same thing. Quote both places."
+        ),
+    },
+    "mock_review": {
+        "label": "Mock external review",
+        "prompt": (
+            "Act as an experienced, critical but fair external referee for the journal this paper "
+            "targets. Write the report a referee would send: a short summary of what the paper "
+            "claims, an assessment of whether the evidence supports each main claim, major issues "
+            "(that would block acceptance), minor issues, and a recommendation (accept, minor "
+            "revision, major revision, reject) with its reason. Be specific and point to places."
+        ),
+    },
+    "clarity": {
+        "label": "Clarity and structure",
+        "prompt": (
+            "Read the paper as a newcomer to the field would. Where does the argument become hard "
+            "to follow, where is a term used before it is explained, where does a section hold "
+            "material that belongs elsewhere (results outside Results, method in the introduction), "
+            "and where could a figure or table carry what the text struggles to say?"
+        ),
+    },
+    "custom": {"label": "Your own prompt", "prompt": ""},
+}
+
+SYSTEM = """You read a whole scientific paper and write a report for its author, in Markdown.
+
+The paper's LaTeX sources follow, file by file, each line numbered as `N| text`. When you point to a place, name it as `file:line` (for example `jsr-paper/main.tex:142`), using those numbers, so the author can jump there.
+
+Write exactly these sections, in this order:
+
+## Summary
+Three to six sentences: what you looked at and what you found overall.
+
+## Action items
+A checklist, most important first. One item per line, in this form:
+- [ ] `file:line` **What to do**, in one sentence. Why, in one more.
+Use `file:line` for the first place an item concerns; name other places inside the text. An item that concerns the whole paper uses `general` in place of `file:line`. Give every item a place where you can.
+
+## Feedback
+The fuller discussion, under ### subheadings as fits the focus. Quote the paper where it helps.
+
+Write nothing before the first heading. Do not rewrite the paper; report on it."""
+
+_ITEM = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*(?:`(?P<where>[^`]+)`)?\s*(?P<text>.+)$")
+_WHERE = re.compile(r"^(?P<file>[^:\s]+\.(?:tex|bib|sty|cls)):(?P<line>\d+)(?:-\d+)?$")
+
+_running: dict[str, str] = {}  # project root -> id of the pass running
+_lock = threading.Lock()
+
+
+def _dir(p: Project) -> Path:
+    return p.root / META / "passes"
+
+
+def numbered_sources(p: Project, limit: int) -> tuple[str, list[str]]:
+    """The paper's .tex files in reading order (then .bib), each line numbered."""
+    from .regions import Paper
+
+    paper = Paper(p)
+    files = list(dict.fromkeys(rel for rel, _, _ in paper.segs))
+    bibs = sorted(
+        str(f.relative_to(p.root))
+        for f in p.root.rglob("*.bib")
+        if not any(x.startswith(".") for x in f.relative_to(p.root).parts)
+    )
+    out, used, left = [], 0, []
+    for rel in files + bibs:
+        f = p.root / rel
+        if not f.is_file():
+            continue
+        text = f.read_text(errors="replace")
+        body = "\n".join(f"{n}| {ln}" for n, ln in enumerate(text.splitlines(), 1))
+        block = f"=== file: {rel} ===\n{body}\n"
+        if used + len(block) > limit:
+            left.append(rel)
+            continue
+        out.append(block)
+        used += len(block)
+    return "".join(out), left
+
+
+def messages(p: Project, prompt: str, with_pdf: bool) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    cfg = ctxconfig.load(p)["passes"]
+    src, left = numbered_sources(p, int(cfg["max_chars"]))
+    style = (p.root / "proef-style.md").read_text(errors="replace") if (p.root / "proef-style.md").is_file() else ""
+    system = SYSTEM + (f"\n\n# The author's house style for this paper\n{style.strip()}" if style.strip() else "")
+    text = f"# Focus of this pass\n{prompt.strip()}\n\n# The paper (main file: {p.main})\n{src}" + (
+        f"\n[left out for length: {', '.join(left)}]" if left else ""
+    )
+    content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+    pdf_bytes = 0
+    if with_pdf:
+        if not p.pdf.is_file():
+            raise PassError("there is no compiled PDF yet: compile first, or run without the PDF")
+        data = p.pdf.read_bytes()
+        pdf_bytes = len(data)
+        if pdf_bytes > int(cfg["max_pdf_mb"]) * 1_000_000:
+            raise PassError(f"the PDF is {pdf_bytes / 1e6:.1f} MB, over the {cfg['max_pdf_mb']} MB limit for a pass")
+        content.insert(
+            0,
+            {
+                "type": "file",
+                "file": {"file_data": "data:application/pdf;base64," + base64.b64encode(data).decode()},
+            },
+        )
+        content[-1]["text"] += "\n\nThe compiled PDF is attached: use it for the figures and the layout."
+    info = {"chars": len(text), "left_out": left, "pdf_bytes": pdf_bytes}
+    return [{"role": "system", "content": system}, {"role": "user", "content": content}], info
+
+
+class PassError(RuntimeError):
+    pass
+
+
+def action_items(md: str) -> list[dict[str, Any]]:
+    """The checklist under "## Action items", each with where it points."""
+    items: list[dict[str, Any]] = []
+    inside = False
+    for ln in md.splitlines():
+        if ln.startswith("## "):
+            inside = ln.strip().lower().startswith("## action items")
+            continue
+        if not inside:
+            continue
+        m = _ITEM.match(ln)
+        if not m:
+            continue
+        where = (m.group("where") or "").strip()
+        w = _WHERE.match(where)
+        items.append(
+            {
+                "n": len(items),
+                "text": m.group("text").strip(),
+                "where": where or None,
+                "file": w.group("file") if w else None,
+                "line": int(w.group("line")) if w else None,
+                "done": m.group(1).lower() == "x",
+            }
+        )
+    return items
+
+
+def with_ticks(md: str, done: set[int]) -> str:
+    """The report with the action items ticked off so far shown as [x]."""
+    out, inside, n = [], False, 0
+    for ln in md.splitlines():
+        if ln.startswith("## "):
+            inside = ln.strip().lower().startswith("## action items")
+        elif inside and _ITEM.match(ln):
+            if n in done:
+                ln = re.sub(r"\[ \]", "[x]", ln, count=1)
+            n += 1
+        out.append(ln)
+    return "\n".join(out) + ("\n" if md.endswith("\n") else "")
+
+
+def _meta_path(p: Project, pid: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{8,16}", pid):
+        raise PassError("no such pass")
+    return _dir(p) / f"{pid}.json"
+
+
+def _save(p: Project, meta: dict[str, Any], md: str | None = None) -> None:
+    d = _dir(p)
+    d.mkdir(parents=True, exist_ok=True)
+    if md is not None:
+        (d / f"{meta['id']}.md").write_text(md)
+    tmp = d / f"{meta['id']}.json.tmp"
+    tmp.write_text(json.dumps(meta, indent=1))
+    tmp.replace(d / f"{meta['id']}.json")
+    rec = dict(meta)
+    if md is not None or (d / f"{meta['id']}.md").is_file():
+        rec["report"] = (d / f"{meta['id']}.md").read_text(errors="replace")
+    trail.put(p.root, "passes", [rec])
+
+
+def get(p: Project, pid: str) -> dict[str, Any]:
+    f = _meta_path(p, pid)
+    if not f.is_file():
+        raise PassError("no such pass")
+    meta = json.loads(f.read_text())
+    md_file = f.with_suffix(".md")
+    md = md_file.read_text(errors="replace") if md_file.is_file() else ""
+    ticked = set(meta.get("done", []))
+    md = with_ticks(md, ticked)
+    return {**meta, "report": md, "items": action_items(md)}
+
+
+def all_passes(p: Project) -> list[dict[str, Any]]:
+    out = []
+    for f in sorted(_dir(p).glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        with contextlib.suppress(ValueError, OSError):
+            m = json.loads(f.read_text())
+            md = f.with_suffix(".md")
+            items = action_items(md.read_text(errors="replace")) if md.is_file() else []
+            ticked = set(m.get("done", []))
+            m["items_total"] = len(items)
+            m["items_done"] = sum(1 for i in items if i["done"] or i["n"] in ticked)
+            out.append(m)
+    return out
+
+
+def mark(p: Project, pid: str, n: int, done: bool) -> dict[str, Any]:
+    f = _meta_path(p, pid)
+    if not f.is_file():
+        raise PassError("no such pass")
+    meta = json.loads(f.read_text())
+    s = set(meta.get("done", []))
+    (s.add if done else s.discard)(n)
+    meta["done"] = sorted(s)
+    _save(p, meta)
+    return get(p, pid)
+
+
+def delete(p: Project, pid: str) -> None:
+    f = _meta_path(p, pid)
+    for g in (f, f.with_suffix(".md")):
+        g.unlink(missing_ok=True)
+
+
+def running(p: Project) -> str | None:
+    return _running.get(str(p.root))
+
+
+def start(
+    p: Project, complete: Any, model: str, preset: str, prompt: str, with_pdf: bool, wait: bool = False
+) -> dict[str, Any]:
+    """Begin a pass; the report appears when the model has answered."""
+    if preset not in PRESETS:
+        raise PassError(f"unknown preset {preset!r}")
+    prompt = (prompt or "").strip() or PRESETS[preset]["prompt"]
+    if not prompt:
+        raise PassError("write what this pass should look at")
+    msgs, info = messages(p, prompt, with_pdf)  # errors (no PDF, too large) before anything starts
+    with _lock:
+        if _running.get(str(p.root)):
+            raise PassError("a pass over this paper is already running")
+        pid = uuid.uuid4().hex[:12]
+        _running[str(p.root)] = pid
+    head = p.history(1)
+    meta = {
+        "id": pid,
+        "created": time.time(),
+        "preset": preset,
+        "label": PRESETS[preset]["label"],
+        "prompt": prompt,
+        "with_pdf": with_pdf,
+        "model": model,
+        "commit": head[0]["id"] if head else None,
+        "status": "running",
+        "error": None,
+        "seconds": None,
+        "done": [],
+        **info,
+    }
+    _save(p, meta)
+
+    def work() -> None:
+        from .regions import call
+
+        t0 = time.time()
+        try:
+            reply = call(complete, msgs, int(ctxconfig.load(p)["passes"]["max_output_tokens"]))
+            md = reply.strip()
+            k = md.find("## ")
+            md = md[k:] if k > 0 else md  # anything before the first heading is chatter
+            header = (
+                f"# {meta['label']}: {p.alias or p.name}\n\n"
+                f"*{time.strftime('%Y-%m-%d %H:%M', time.localtime(meta['created']))}"
+                f" · model {model or 'default'}"
+                f"{' · with the PDF' if with_pdf else ''}"
+                f"{' · version ' + str(meta['commit'])[:8] if meta['commit'] else ''}*\n\n"
+                f"> {prompt.strip()}\n\n"
+            )
+            meta.update(status="done", seconds=round(time.time() - t0, 1))
+            _save(p, meta, header + md + "\n")
+        except Exception as exc:  # noqa: BLE001 - shown on the page
+            meta.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:500], seconds=round(time.time() - t0, 1))
+            _save(p, meta)
+        finally:
+            _running.pop(str(p.root), None)
+
+    if wait:
+        work()
+    else:
+        threading.Thread(target=work, name=f"proef-pass-{pid}", daemon=True).start()
+    return get(p, pid)

@@ -13,6 +13,8 @@ sessions, audio and transcripts to:
                                      accepted, rejected or undone, and holds the commit
           llm/<id>                   one model call: a summary in metadata, the whole
                                      exchange as JSON bytes in the array "exchange"
+          passes/<id>                one whole-paper pass: prompt, model, the Markdown
+                                     report and which action items are done
 
 Each accepted edit's commit names its proposal, the stem utterances behind it and
 this record's URI in git trailers (Proef-Proposal, Stem-Utterance, Proef-Trail), so
@@ -39,7 +41,12 @@ from typing import Any
 
 ROOT_SPEC = "proef-root"
 PROJECT_SPEC = "proef-project"
-SPECS = {"annotations": "proef-annotation", "proposals": "proef-proposal", "llm": "proef-llm-call"}
+SPECS = {
+    "annotations": "proef-annotation",
+    "proposals": "proef-proposal",
+    "llm": "proef-llm-call",
+    "passes": "proef-pass",  # whole-paper passes: the prompt, the report, the action items ticked
+}
 KINDS = tuple(SPECS)
 RETRY_S = 30.0
 
@@ -276,6 +283,16 @@ def _local(root: Path, kind: str) -> list[dict[str, Any]]:
         with contextlib.suppress(Exception):
             return list(json.loads((d / "proposals.json").read_text()).values())
         return []
+    if kind == "passes":
+        out: list[dict[str, Any]] = []
+        for f in sorted((d / "passes").glob("*.json")):
+            with contextlib.suppress(Exception):
+                rec = json.loads(f.read_text())
+                md = f.with_suffix(".md")
+                if md.is_file():
+                    rec["report"] = md.read_text(errors="replace")
+                out.append(rec)
+        return out
     name = {"annotations": "annotations.jsonl", "llm": "llm-log.jsonl"}[kind]
     out = []
     with contextlib.suppress(FileNotFoundError):

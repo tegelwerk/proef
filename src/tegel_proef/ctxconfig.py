@@ -52,6 +52,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "max_chars": 300000,
         "model": "",
     },
+    # whole-paper passes (Review -> Full-paper passes): consistency, mock review, your own
+    "passes": {"model": "", "max_chars": 400000, "max_pdf_mb": 20, "max_output_tokens": 16000},
 }
 RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("map", "max_chars"): (0, 200000),
@@ -69,6 +71,9 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("rules", "mute_below_percent"): (0, 100),
     ("consistency", "max_flags"): (1, 50),
     ("consistency", "max_chars"): (10000, 2000000),
+    ("passes", "max_chars"): (10000, 2000000),
+    ("passes", "max_pdf_mb"): (1, 100),
+    ("passes", "max_output_tokens"): (1000, 64000),
     ("sweep", "every"): (1, 500),
     ("sweep", "max_follow_ups"): (0, 100),
     ("sweep", "max_rules"): (0, 10),

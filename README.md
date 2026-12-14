@@ -113,7 +113,7 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 | --- | --- |
 | **Projects** | open or create a paper |
 | **Write** | source and PDF (TeX, Both or PDF), push-to-talk, Inbox; **Log** in the toolbar opens the compile log, and a failed compile opens it by itself |
-| **Review** | proposed edits, accepted or rejected |
+| **Review** | proposed edits, accepted or rejected; **Full-paper passes**: the whole paper (and, if asked, the compiled PDF) to the model with one focus (a consistency pass, a mock external review, clarity and structure, or your own prompt); back comes a Markdown report whose action items you tick off and jump to by `file:line`, and download as `.md` |
 | **Versions** | the paper's history: every accepted edit, save point, undo and restore; see each version's changes, undo one, or restore the paper to it |
 | **Paper** | what the model knows about this paper, kept with the paper: Context (`proef-context.yaml`), House style (`proef-style.md`), Summaries, What is sent |
 | **Settings** | this browser: push-to-talk key, tokens, mock speech, auto-compile, a model override; and what the servers report (TeX tools, router aliases) |
@@ -124,6 +124,7 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 | --- | --- |
 | Projects | `~/proef-projects/<name>` (change with `--projects` or `STEM_TEX_PROJECTS`). Each is a git repository. |
 | Build output | `<project>/.build/` (PDF, SyncTeX, aux, log). Ignored by git. |
+| Full-paper pass reports | `<project>/.proef/passes/` (`<id>.md` and `<id>.json`), and in the Tiled trail under `passes/`. |
 | Annotations and proposals | `<project>/.proef/` as the editor's working copy. Ignored by git, so a paper's history holds only the paper. |
 | The edit trail | The Tiled server stem uses (`start_all.sh` sets it up): every remark, proposal, decision and model call, under `proef/projects/<name>/`. See below. |
 | Inbox material | `<project>/.proef/inbox/`. Ignored by git, and not in the trail: pasted reviews, notes and PDFs stay on this machine. |

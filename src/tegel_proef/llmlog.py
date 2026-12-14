@@ -29,7 +29,7 @@ def _purposes() -> list[tuple[str, str]]:
     """(the start of a system prompt, what the call is for)."""
     from tegel_proef import latex as lx
 
-    from . import consistency, inbox, regions, repeats, rules, summaries, sweep
+    from . import consistency, inbox, passes, regions, repeats, rules, summaries, sweep
 
     def head(t: str) -> str:
         return t.split("{", 1)[0][:70]
@@ -42,6 +42,7 @@ def _purposes() -> list[tuple[str, str]]:
         (head(rules.SYSTEM), "house style"),
         (head(consistency.SYSTEM), "consistency"),
         (head(sweep.SYSTEM), "look over"),
+        (head(passes.SYSTEM), "paper pass"),
         (head(summaries.SECTION_PROMPT), "section summary"),
         (head(summaries.PAPER_PROMPT), "paper summary"),
         (head(lx.SYSTEM), "edit"),
@@ -69,7 +70,30 @@ def _file(p: Project):
     return p.root / META / "llm-log.jsonl"
 
 
+def _slim(messages: Any) -> Any:
+    """Attached files (a pass's PDF) are logged as their size, not their bytes."""
+    if not isinstance(messages, list):
+        return messages
+    out = []
+    for m in messages:
+        c = m.get("content") if isinstance(m, dict) else None
+        if isinstance(c, list):
+            blocks = []
+            for b in c:
+                data = ((b.get("file") or {}).get("file_data") or "") if isinstance(b, dict) else ""
+                if data:
+                    blocks.append(
+                        {"type": "file", "file": {"file_data": f"[attached file, {len(data) * 3 // 4} bytes]"}}
+                    )
+                else:
+                    blocks.append(b)
+            m = {**m, "content": blocks}
+        out.append(m)
+    return out
+
+
 def record(p: Project, entry: dict[str, Any]) -> None:
+    entry = {**entry, "sent": _slim(entry.get("sent"))}
     cfg = ctxconfig.load(p)["llm_log"]
     if not cfg["enabled"]:
         return

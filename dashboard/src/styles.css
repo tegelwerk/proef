@@ -252,3 +252,28 @@ table.rules select { padding: 2px 4px; border: 1px solid var(--rule); border-rad
 .versions pre.diff .add { background: #ecfdf3; color: #067647; }
 .versions pre.diff .del { background: #fef3f2; color: #b42318; }
 .versions pre.diff .hunk { color: #6941c6; }
+
+/* Review -> Full-paper passes */
+.passes { display: grid; grid-template-columns: minmax(260px, 320px) 1fr; gap: 20px; align-items: start; }
+@media (max-width: 900px) { .passes { grid-template-columns: 1fr; } }
+.passes-side h3 { margin: 4px 0 8px; }
+.passes-side h3 + * { margin-top: 0; }
+.pass-presets { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 14px; }
+.pass-prompt { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 4px; resize: vertical; }
+.passes-side label.small { display: block; margin: 6px 0; }
+.passes-side button.primary { margin: 6px 0; width: 100%; }
+.pass-list { list-style: none; padding: 0; margin: 0; }
+.pass-list li { padding: 6px 8px; border-bottom: 1px solid #eef2f6; cursor: pointer; }
+.pass-list li.active { background: #eef4ff; }
+.pass-list li:hover { background: #f5f8fc; }
+.pass-main { min-width: 0; }
+.pass-main .review-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.pass-main .spacer { flex: 1; }
+.pass-items ul { list-style: none; padding: 0; margin: 0 0 16px; }
+.pass-items li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid #f1f4f8; font-size: 14px; }
+.pass-items li.done > span:last-child { text-decoration: line-through; color: var(--muted, #7a8593); }
+.pass-items .where { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
+.pass-report { font-size: 14px; line-height: 1.55; max-width: 60em; }
+.pass-report h1 { font-size: 20px; } .pass-report h2 { font-size: 17px; margin-top: 1.4em; font-weight: 600; } .pass-report h3 { font-size: 15px; font-weight: 600; margin: 1em 0 0.3em; }
+.pass-report blockquote { margin: 0.5em 0; padding: 0.3em 0.8em; border-left: 3px solid var(--rule); color: #4a5563; }
+.pass-report code { font-size: 12px; background: #f3f5f8; padding: 0 3px; border-radius: 3px; }

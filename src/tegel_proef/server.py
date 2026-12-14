@@ -15,7 +15,7 @@ import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from . import compile as tex
@@ -23,6 +23,7 @@ from . import compile_fixes as cf
 from . import consistency as cs
 from . import context as ctx
 from . import ctxconfig, inbox, llmlog, trail
+from . import passes as pa
 from . import proposals as props
 from . import regions as rg
 from . import repeats as rp
@@ -57,6 +58,17 @@ class CloneProject(BaseModel):
     url: str  # https:// or ssh address of a git repository (GitHub, Overleaf's git address)
     name: str | None = None  # default: the repository's name
     main: str | None = None  # default: main.tex, else the first file with a documentclass
+
+
+class PassRequest(BaseModel):
+    preset: str = "consistency"  # consistency, mock_review, clarity, custom
+    prompt: str = ""  # empty: the preset's own prompt
+    with_pdf: bool = False  # attach the compiled PDF, so the model sees the figures
+    model: str | None = None  # an alias; default passes.model, else best, else the edit model
+
+
+class PassItem(BaseModel):
+    done: bool
 
 
 class Alias(BaseModel):
@@ -377,6 +389,70 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             if a and a in aliases:
                 return llmlog.wrap(p, model.completer(a), a), a
         return llmlog.wrap(p, model.completer(None), None), getattr(model, "default", "")
+
+    # ---- whole-paper passes (Review -> Full-paper passes) ------------------------------
+
+    def pass_model(p: Any, asked: str | None = None) -> tuple[Any, str]:
+        aliases = getattr(model, "aliases", [])
+        cfg = ctxconfig.load(p)
+        for a in (asked, cfg["passes"]["model"], "best", cfg["model"]["edits"]):
+            if a and a in aliases:
+                return llmlog.wrap(p, model.completer(a), a), a
+        return llmlog.wrap(p, model.completer(None), None), getattr(model, "default", "")
+
+    @app.get("/projects/{name}/passes", dependencies=[Depends(auth)])
+    def passes_list(name: str) -> dict[str, Any]:
+        p = project(name)
+        return {
+            "presets": [{"key": k, **v} for k, v in pa.PRESETS.items()],
+            "running": pa.running(p),
+            "pdf": p.pdf.exists(),
+            "models": list(getattr(model, "aliases", [])),
+            "passes": pa.all_passes(p),
+        }
+
+    @app.post("/projects/{name}/passes", dependencies=[Depends(auth)])
+    def passes_start(name: str, body: PassRequest, wait: bool = False) -> dict[str, Any]:
+        p = project(name)
+        complete, alias = pass_model(p, body.model)
+        try:
+            return pa.start(p, complete, alias, body.preset, body.prompt, body.with_pdf, wait=wait)
+        except pa.PassError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/projects/{name}/passes/{pid}", dependencies=[Depends(auth)])
+    def passes_get(name: str, pid: str) -> dict[str, Any]:
+        try:
+            return pa.get(project(name), pid)
+        except pa.PassError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.get("/projects/{name}/passes/{pid}/report.md", dependencies=[Depends(auth)])
+    def passes_markdown(name: str, pid: str) -> Response:
+        try:
+            r = pa.get(project(name), pid)
+        except pa.PassError as e:
+            raise HTTPException(404, str(e)) from e
+        fname = f"{name}-{r['preset']}-{time.strftime('%Y%m%d-%H%M', time.localtime(r['created']))}.md"
+        return Response(
+            r["report"], media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )  # fmt: skip
+
+    @app.put("/projects/{name}/passes/{pid}/items/{n}", dependencies=[Depends(auth)])
+    def passes_mark(name: str, pid: str, n: int, body: PassItem) -> dict[str, Any]:
+        try:
+            return pa.mark(project(name), pid, n, body.done)
+        except pa.PassError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.delete("/projects/{name}/passes/{pid}", dependencies=[Depends(auth)])
+    def passes_delete(name: str, pid: str) -> dict[str, Any]:
+        try:
+            pa.delete(project(name), pid)
+        except pa.PassError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"deleted": pid}
 
     @app.get("/projects/{name}/suggestions", dependencies=[Depends(auth)])
     def suggestions(name: str) -> dict[str, Any]:

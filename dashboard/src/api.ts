@@ -163,6 +163,28 @@ export type Config = {
   stem: { url: string; token: string };
   trail: { uri: string; connected: boolean; written: number; waiting: number; error: string | null } | null;
 };
+export type PassPreset = { key: string; label: string; prompt: string };
+export type PassSummary = {
+  id: string;
+  created: number;
+  preset: string;
+  label: string;
+  prompt: string;
+  with_pdf: boolean;
+  model: string;
+  commit: string | null;
+  status: "running" | "done" | "failed";
+  error: string | null;
+  seconds: number | null;
+  chars: number;
+  left_out: string[];
+  pdf_bytes: number;
+  items_total?: number;
+  items_done?: number;
+};
+export type PassItem = { n: number; text: string; where: string | null; file: string | null; line: number | null; done: boolean };
+export type PassReport = PassSummary & { report: string; items: PassItem[] };
+export type PassesView = { presets: PassPreset[]; running: string | null; pdf: boolean; models: string[]; passes: PassSummary[] };
 export type RemoteState = {
   url: string | null;
   branch?: string;
@@ -267,6 +289,13 @@ export const api = {
   outline: (name: string) => call<OutlineRow[]>("GET", `${P(name)}/outline`),
   clone: (url: string, name?: string, main?: string) =>
     call<{ name: string; main: string }>("POST", "/projects/clone", { url, name: name || null, main: main || null }),
+  passes: (name: string) => call<PassesView>("GET", `${P(name)}/passes`),
+  startPass: (name: string, b: { preset: string; prompt: string; with_pdf: boolean; model?: string | null }) =>
+    call<PassReport>("POST", `${P(name)}/passes`, b),
+  pass: (name: string, id: string) => call<PassReport>("GET", `${P(name)}/passes/${id}`),
+  markPassItem: (name: string, id: string, n: number, done: boolean) =>
+    call<PassReport>("PUT", `${P(name)}/passes/${id}/items/${n}`, { done }),
+  deletePass: (name: string, id: string) => call<{ deleted: string }>("DELETE", `${P(name)}/passes/${id}`),
   setAlias: (name: string, alias: string) => call<{ alias: string }>("PUT", `${P(name)}/alias`, { alias }),
   remote: (name: string, fetch = false) => call<RemoteState>("GET", `${P(name)}/remote${fetch ? "?fetch=true" : ""}`),
   setRemote: (name: string, url: string) => call<RemoteState>("PUT", `${P(name)}/remote`, { url }),
