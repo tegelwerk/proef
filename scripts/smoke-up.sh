@@ -16,8 +16,11 @@ curl -sf -o /dev/null "http://127.0.0.1:$PORT/write" || fail "dashboard route no
 curl -sf "http://127.0.0.1:$PORT/stem/health" | grep -q '"status":"ok"' || fail "stem not reachable through /stem"
 curl -sf -X POST -H 'Content-Type: application/json' -d '{"name":"smoke","template":"article"}' \
   "http://127.0.0.1:$PORT/api/projects" >/dev/null || fail "could not create a project"
-curl -sf "http://127.0.0.1:$PORT/api/config" | python -c \
-  "import json,sys; t=json.load(sys.stdin)['trail']; sys.exit(0 if t and t['connected'] else 1)" || fail "trail not connected to Tiled"
+# The trail connects to Tiled in the background (it creates its containers first): wait for it.
+trail_up() { curl -sf "http://127.0.0.1:$PORT/api/config" | python -c \
+  "import json,sys; t=json.load(sys.stdin)['trail']; sys.exit(0 if t and t['connected'] else 1)"; }
+for _ in $(seq 1 30); do trail_up && break; sleep 1; done
+trail_up || fail "trail not connected to Tiled"
 # One spoken remark through /stem, the way the dashboard sends it (voice.ts and stem's
 # Uploader): clock sync, an upload with a selection on a text span, and the links
 # that come back on the result stream's REST twin. Needs stem's mock transcriber,
