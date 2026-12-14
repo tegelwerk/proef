@@ -164,6 +164,12 @@ def run(args: argparse.Namespace) -> int:
             import litellm  # noqa: F401
         except ImportError:
             return fail('the model router needs litellm: pip install "proefwerk[mac]" (or [linux])')
+    if not args.mock_speech:  # stem would quietly fall back to typed remarks
+        from .cli import _speech_check
+
+        engine = _speech_check()[0]
+        if "missing" in engine:
+            return fail(engine.split("missing: ", 1)[1] + " -- or run with --mock-speech to type remarks")
     data = Path(args.data).expanduser()
     logs = data / "logs"
     logs.mkdir(parents=True, exist_ok=True)

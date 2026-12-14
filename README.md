@@ -17,12 +17,31 @@ The browser talks to one address, so there is no cross-origin setup.
 
 ```bash
 pip install "proefwerk[mac]"      # Apple silicon; on the Spark or any Linux: "proefwerk[linux]"
+proef check                       # says what is still missing (see the table below)
 proef up --router cborg           # or --router example (edit a copy for your own keys), or mock
 ```
 
-`proef up` starts Tiled, stem and the editor, opens the browser at http://127.0.0.1:5180, and stops everything on Ctrl-C. You also need ffmpeg (`brew install ffmpeg`, or conda-forge) for speech, and TeX with latexmk, bibtex and synctex (MacTeX has all three). With `--router cborg` the key comes from `CBORG_API_KEY` or `~/.cborg_api_key`. `proef up --help` lists the rest: `--mock-speech` to type remarks instead of speaking, `--no-tiled`, ports, and where projects and data live (`~/proef-projects`, `~/stem-data`, the same places `start_all.sh` uses).
+`proef up` starts Tiled, stem and the editor, opens the browser at http://127.0.0.1:5180, and stops everything on Ctrl-C. With `--router cborg` the key comes from `CBORG_API_KEY` or `~/.cborg_api_key`. `proef up --help` lists the rest: `--mock-speech` to type remarks instead of speaking, `--no-tiled`, ports, and where projects and data live (`~/proef-projects`, `~/stem-data`, the same places `start_all.sh` uses).
 
 proef is published on PyPI as `proefwerk` and stem as `stemwerk` (`proef` and `stem` were taken); the commands are `proef` and `stem`.
+
+### What you need
+
+Always install with the extra for your machine, `[mac]` or `[linux]`: without it there is no speech engine, and stem cannot hear you. `proef check` reports each line of this table.
+
+| Needed for | What | macOS (Apple silicon) | Linux (the Spark, workstations) |
+|---|---|---|---|
+| everything | Python 3.11 or newer | conda/mamba, or python.org | conda, or the system Python in a venv |
+| speech | speech engine (Python) | `proefwerk[mac]`: mlx-whisper | `proefwerk[linux]`: faster-whisper (CUDA when present) |
+| speech | ffmpeg (decodes the browser's audio) | `brew install ffmpeg` or `conda install -c conda-forge ffmpeg` | `apt install ffmpeg` or conda-forge |
+| speech | the Whisper model (about 1.5 GB) | downloaded on the first start, then cached | same |
+| compiling papers | TeX with latexmk, bibtex and synctex | MacTeX (BasicTeX plus `sudo tlmgr install latexmk`) | `apt install texlive-latex-extra latexmk` |
+| model edits | the model router (Python) | in `[mac]` and `[linux]`: litellm | same |
+| model edits | an API key | `CBORG_API_KEY` or `~/.cborg_api_key`; or your own keys in a router file | same |
+| the edit trail, stem's store | Tiled (Python) | comes with proefwerk | same |
+| developing the dashboard only | Node 20 or newer | `conda install -c conda-forge nodejs=20` or `brew install node` | conda-forge or nodesource |
+
+Without the speech engine, `proef up` stops and names the install; `--mock-speech` runs without one (remarks are typed under Settings).
 
 ## Develop from a clone (macOS)
 
@@ -36,7 +55,8 @@ git clone https://github.com/tegelwerk/proef && cd proef
 conda create -n proef -c conda-forge python=3.12 nodejs=20 ffmpeg -y && conda activate proef
 pip install -e ".[mac]"                    # Apple silicon: stem with mlx-whisper, and the model router
                                            # the Spark or any Linux: ".[linux]" (faster-whisper)
-proef check                                # TeX tools found?
+                                           # always with the extra: ".[dev,llm]" alone has no speech engine
+proef check                                # TeX, router, speech engine, ffmpeg: what is missing?
 
 # 3. models: copy the example router and set your key(s)
 cp router.example.yaml router.yaml         # edit aliases/models as you like
@@ -47,7 +67,7 @@ proef check --router router.yaml
 cd dashboard && npm install && cd ..
 ```
 
-Until stem's first release is on PyPI, install it from GitHub first: `pip install "stemwerk[mlx] @ git+https://github.com/tegelwerk/stem"`. From a clone, `./start_all.sh` runs the dashboard from Vite (live reload); `proef up` needs the dashboard built into the package first (`cd dashboard && npm run build:package`).
+Until stem's first release is on PyPI, install it from GitHub first: `pip install "stemwerk[mlx] @ git+https://github.com/tegelwerk/stem"` (`[whisper]` in place of `[mlx]` on Linux). If stem is already installed without its speech engine, `pip install mlx-whisper` (or `faster-whisper`) adds it. From a clone, `./start_all.sh` runs the dashboard from Vite (live reload); `proef up` needs the dashboard built into the package first (`cd dashboard && npm run build:package`).
 
 **Working on stem too?** Clone it next to proef and install it editable first, `pip install -e "../stem[mlx]" -e ".[dev,mac]"`; the editable stem satisfies proef's dependency, and the dashboard then uses `../stem/clients/js`. Otherwise it uses the clients inside the installed stem package. `STEM_CLIENTS` overrides both.
 
@@ -235,7 +255,7 @@ The model sees what was said, the span, and the numbered source around it. It mu
 ## Develop
 
 ```bash
-pip install -e ".[dev,llm]" && pytest -q                      # backend tests (compile with real TeX when present)
+pip install -e ".[dev,llm]" && pytest -q                      # backend tests (real TeX when present; no speech engine needed)
 cd dashboard && npx tsc -b && npx vite build           # type-check and build the dashboard
 ```
 

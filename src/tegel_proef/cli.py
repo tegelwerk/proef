@@ -69,6 +69,31 @@ def _latex(args: argparse.Namespace) -> int:
     return 0
 
 
+def _speech_check() -> list[str]:
+    """What stem needs to hear you: a speech engine for this machine, and ffmpeg."""
+    import importlib.util
+    import platform
+    import shutil
+
+    mac = platform.system() == "Darwin" and platform.machine() == "arm64"
+    want, extra = ("mlx_whisper", "mac") if mac else ("faster_whisper", "linux")
+    have = [m for m in ("mlx_whisper", "faster_whisper") if importlib.util.find_spec(m)]
+    if want in have:
+        engine = f"speech    {want.replace('_', '-')} found"
+    elif have:
+        engine = (
+            f"speech    {have[0].replace('_', '-')} found (on this machine {want.replace('_', '-')} is the usual one)"
+        )
+    else:
+        engine = f'speech    missing: pip install "proefwerk[{extra}]" (in a clone: pip install -e ".[{extra}]")'
+    ff = (
+        "ffmpeg    found"
+        if shutil.which("ffmpeg")
+        else "ffmpeg    missing: brew install ffmpeg (or conda install -c conda-forge ffmpeg)"
+    )
+    return [engine, ff]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="proef", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -85,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     from .up import add_arguments
 
     add_arguments(u)
-    c = sub.add_parser("check", help="check TeX tools and the router config")
+    c = sub.add_parser("check", help="check TeX tools, the router config, the speech engine and ffmpeg")
     c.add_argument("--router")
     b = sub.add_parser("bench", help="score each router alias on a fixed set of edit tasks")
     b.add_argument("--router", required=True, help="LiteLLM router YAML")
@@ -161,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
         except (LLMError, OSError) as e:
             print(f"  router    {e}")
             ok = False
+        for line in _speech_check():
+            print(f"  {line}")
         return 0 if ok else 1
 
     import uvicorn
