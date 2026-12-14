@@ -27,6 +27,8 @@ jobs:
       # stem from GitHub's main, so CI tests against the stem it will ship with
       - run: pip install "stemwerk[server] @ git+https://github.com/tegelwerk/stem"
       - run: pip install -e ".[dev,llm]"
+      # the provenance graph is validated with pygrits when it is there
+      - run: pip install "pygrits @ git+https://github.com/phzwart/pygrits"
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy src

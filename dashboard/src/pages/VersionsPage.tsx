@@ -68,6 +68,22 @@ export default function VersionsPage() {
       load();
     }
   };
+  const [exporting, setExporting] = useState(false);
+  const exportProvenance = async () => {
+    setExporting(true);
+    try {
+      const blob = await api.provenanceZip(name);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${name}-provenance.zip`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) {
+      ed.say((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  };
   const writeAgents = async () => {
     try {
       const r = await api.writeAgents(name);
@@ -116,6 +132,14 @@ export default function VersionsPage() {
         <span className="muted small">
           A voice or coding session that clones this paper reads them: work on a review branch, leave a report, findings,
           receipts and a summarized transcript, one commit per finding, never touch main.
+        </span>
+      </div>
+      <div className="form-row agents-row">
+        <span>Provenance of the whole history:</span>
+        <button onClick={exportProvenance} disabled={exporting}>{exporting ? "Building…" : "Export (RO-Crate .zip)"}</button>
+        <span className="muted small">
+          every version with who made it and why: remarks, proposals, outside reviews, receipts, and the changes with no
+          recorded reason; a pygrits provenance graph inside an RO-Crate. Also from the command line: proef provenance {name}.
         </span>
       </div>
       <p className="muted small">

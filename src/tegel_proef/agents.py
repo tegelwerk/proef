@@ -186,5 +186,13 @@ def write(p: Project) -> dict[str, Any]:
         changed.append("CLAUDE.md")
     commit = None
     if changed:
-        commit = p.commit("Rules for LLM sessions: work on a review branch, with receipts and a transcript")
+        commit = p.commit(
+            "Rules for LLM sessions: work on a review branch, with receipts and a transcript",
+            [
+                (
+                    "Proef-Action",
+                    f"wrote the rules for outside LLM sessions (AGENTS.md v{VERSION}) at the author's request",
+                )
+            ],
+        )
     return {**status(p), "changed": changed, "commit": commit}

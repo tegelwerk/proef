@@ -340,6 +340,11 @@ export const api = {
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/undecide`),
   finishReview: (name: string, id: string, statement: string) =>
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/finish`, { statement }),
+  provenanceZip: async (name: string): Promise<Blob> => {
+    const r = await fetch(`/api${P(name)}/provenance.zip`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    return r.blob();
+  },
   agents: (name: string) => call<AgentsState>("GET", `${P(name)}/agents`),
   writeAgents: (name: string) => call<AgentsState>("POST", `${P(name)}/agents`),
   passes: (name: string) => call<PassesView>("GET", `${P(name)}/passes`),

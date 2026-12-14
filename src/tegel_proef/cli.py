@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -110,6 +111,14 @@ def main(argv: list[str] | None = None) -> int:
     from .up import add_arguments
 
     add_arguments(u)
+    pv = sub.add_parser("provenance", help="the paper's whole history as one provenance record (RO-Crate + pygrits)")
+    pv.add_argument("project", help="the project's folder name (under --projects)")
+    pv.add_argument("--projects", default=os.environ.get("STEM_TEX_PROJECTS", "~/proef-projects"))
+    pv.add_argument("--out", help="folder to write (default: <project>/.build/provenance-<date>)")
+    pv.add_argument(
+        "--tiled-uri", default=os.environ.get("PROEF_TILED_URI"), help="also read the edit trail from Tiled"
+    )
+    pv.add_argument("--tiled-api-key", default=os.environ.get("PROEF_TILED_API_KEY"))
     c = sub.add_parser("check", help="check TeX tools, the router config, the speech engine and ffmpeg")
     c.add_argument("--router")
     b = sub.add_parser("bench", help="score each router alias on a fixed set of edit tasks")
@@ -135,6 +144,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "latex":
         return _latex(args)
+    if args.cmd == "provenance":
+        import time as _time
+
+        from .projects import ProjectStore
+        from .provenance import export
+
+        proj = ProjectStore(Path(args.projects).expanduser()).get(args.project)
+        dest = Path(args.out).expanduser() if args.out else proj.build / f"provenance-{_time.strftime('%Y%m%d-%H%M%S')}"
+        res = export(proj, dest, args.tiled_uri, args.tiled_api_key)
+        print(f"wrote {res['out']}: {res['commits']} versions, {res['nodes']} graph nodes, {res['gaps']} gaps")
+        print(f"  paper {res['paper_id']} at {str(res['head'])[:12]}")
+        print(f"  {res['validation']}")
+        print(f"  {res['tiled']}")
+        return 0
     if args.cmd == "up":
         from .up import run
 

@@ -835,6 +835,22 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     def reviews_finish(name: str, rid: str, body: FinishReview) -> dict[str, Any]:
         return review_call(rv.finish, project(name), rid, body.statement)
 
+    # ---- provenance: the whole history as one record ---------------------------------------
+
+    @app.get("/projects/{name}/provenance.zip", dependencies=[Depends(auth)])
+    def provenance_zip(name: str) -> FileResponse:
+        """The provenance record (RO-Crate around a pygrits graph) as a zip to download."""
+        import shutil as _sh
+
+        from .provenance import export
+
+        p = project(name)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out = p.build / f"provenance-{stamp}"
+        export(p, out, settings.tiled_uri, settings.tiled_api_key)
+        z = _sh.make_archive(str(out), "zip", root_dir=out)
+        return FileResponse(z, media_type="application/zip", filename=f"{name}-provenance-{stamp}.zip")
+
     # ---- AGENTS.md: rules for outside LLM sessions ----------------------------------------
 
     @app.get("/projects/{name}/agents", dependencies=[Depends(auth)])
