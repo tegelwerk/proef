@@ -121,6 +121,13 @@ class Trail:
 
     def _run(self) -> None:
         last_try = 0.0
+        try:  # connect now, so the status says whether Tiled answers before anything is written
+            self._connect()
+        except Exception as e:
+            self.error = f"{type(e).__name__}: {e}"[:300]
+            self._projects = None
+            if self._own_client:
+                self._client = None
         while True:
             try:
                 item = self._q.get(timeout=RETRY_S)

@@ -1,9 +1,16 @@
 name: ci
 
+# Every push to main and every pull request: lint, types and tests for the editor,
+# the dashboard's tests and build, and the package as a user gets it (the wheel with
+# the dashboard inside, installed into a clean environment and started with proef up).
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [stem-updated]  # stem's CI sends this after a green run on its main
 
 jobs:
   python:
@@ -16,6 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
       # stem from GitHub's main, so CI tests against the stem it will ship with
       - run: pip install "stemwerk[server] @ git+https://github.com/tegelwerk/stem"
       - run: pip install -e ".[dev,llm]"
@@ -37,9 +45,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: proef/dashboard/package-lock.json
       - run: npm ci
         working-directory: proef/dashboard
       - run: npm test
         working-directory: proef/dashboard
       - run: npm run build
         working-directory: proef/dashboard
+
+  package:
+    needs: [python, dashboard]
+    uses: ./.github/workflows/package.yml

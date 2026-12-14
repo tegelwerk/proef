@@ -15,6 +15,8 @@ dependencies = [
   "uvicorn>=0.29",
   "pyyaml>=6",
   "pydantic>=2",
+  "httpx>=0.27",       # proef up: passes the dashboard's stem requests on to stem
+  "websockets>=12",    # ... and its result stream
   # push-to-talk and the Tiled store for the edit trail come with stem
   "stemwerk[server]>=0.0.1",
 ]
@@ -33,8 +35,18 @@ proef = "tegel_proef.cli:main"
 Homepage = "https://github.com/tegelwerk/proef"
 Source = "https://github.com/tegelwerk/proef"
 
+[tool.hatch.build]
+# the dashboard, built by `npm run build:package` (the publish workflow does this);
+# git ignores it, so it is named here to be packaged
+artifacts = ["src/tegel_proef/web"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/tegel_proef"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"router.example.yaml" = "tegel_proef/routers/router.example.yaml"
+"router.cborg.yaml" = "tegel_proef/routers/router.cborg.yaml"
+"router.cborg-free.yaml" = "tegel_proef/routers/router.cborg-free.yaml"
 
 [tool.ruff]
 line-length = 120

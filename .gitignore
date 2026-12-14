@@ -10,6 +10,7 @@ build/
 dist/
 node_modules/
 dashboard/dist/
+src/tegel_proef/web/
 *.tsbuildinfo
 router.yaml
 tests/fixtures/paper/*.aux

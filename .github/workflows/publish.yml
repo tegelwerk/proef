@@ -1,39 +1,36 @@
 name: publish
 
-# Pushing a tag v<version> (matching the version in pyproject.toml) builds proef and
-# publishes it to PyPI as proefwerk. Publish stemwerk first when proef needs a
-# new stem. No token is stored: PyPI trusts this workflow through trusted
-# publishing, set up once on pypi.org for project proefwerk,
-# repository tegelwerk/proef, workflow publish.yml, environment pypi.
+# Pushing a tag v<version> (matching the version in pyproject.toml) builds proef
+# with its dashboard, installs it with the stemwerk that is on PyPI and checks it
+# with proef up, publishes it to PyPI as proefwerk, and makes a GitHub release.
+# Publish stemwerk first when proef needs a new stem.
+#
+# No token is stored: PyPI trusts this workflow through trusted publishing, set up
+# once on pypi.org for project proefwerk, repository tegelwerk/proef, workflow
+# publish.yml, environment pypi.
 
 on:
   push:
     tags: ["v*"]
 
 jobs:
-  build:
+  version:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Tag matches the package version
         run: |
-          v=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          v=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} but pyproject.toml says $v"; exit 1; }
-      - run: pip install build
-      - run: python -m build
-      - name: The wheel carries the paper templates
-        run: |
-          python -m zipfile -l dist/*.whl | grep -q "tegel_proef/templates/article/main.tex"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist/
+
+  package:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with:
+      stem: pypi
 
   publish:
-    needs: build
+    needs: package
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -44,3 +41,18 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: GitHub release with the built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes --title "proef $GITHUB_REF_NAME"

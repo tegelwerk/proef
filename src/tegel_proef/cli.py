@@ -81,6 +81,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--stem-url", help="stem server for push-to-talk (default http://127.0.0.1:8443)")
     s.add_argument("--tiled-uri", help="Tiled server for the edit trail (the one stem uses); default: none")
     s.add_argument("--tiled-api-key", help="API key for that Tiled server")
+    u = sub.add_parser("up", help="start everything (Tiled, stem, the editor and dashboard) behind one address")
+    from .up import add_arguments
+
+    add_arguments(u)
     c = sub.add_parser("check", help="check TeX tools and the router config")
     c.add_argument("--router")
     b = sub.add_parser("bench", help="score each router alias on a fixed set of edit tasks")
@@ -106,6 +110,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "latex":
         return _latex(args)
+    if args.cmd == "up":
+        from .up import run
+
+        return run(args)
 
     from . import compile as tex
     from .llm import LLMError

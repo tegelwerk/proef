@@ -1,0 +1,64 @@
+name: package
+
+# Builds proefwerk as it is published: the dashboard built into the package, then
+# the wheel and sdist. Installs the wheel into a clean environment and runs
+# scripts/smoke-up.sh against it. Called by ci.yml (stem from its main branch) and
+# by publish.yml (stem from PyPI, the version users will get).
+
+on:
+  workflow_call:
+    inputs:
+      stem:
+        description: "where stem comes from: main (build it from tegelwerk/stem) or pypi"
+        type: string
+        default: main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: proef
+      - uses: actions/checkout@v4
+        with:
+          repository: tegelwerk/stem
+          path: stem
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: proef/dashboard/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dashboard, built into the package
+        working-directory: proef/dashboard
+        run: npm ci && npm run build:package
+      - run: pip install build
+      - name: Build proefwerk
+        run: python -m build proef --outdir dist
+      - name: The wheel carries the dashboard and the routers
+        run: |
+          python -m zipfile -l dist/*.whl > files.txt
+          grep -q "tegel_proef/web/index.html" files.txt
+          grep -q "tegel_proef/routers/router.cborg.yaml" files.txt
+          grep -q "tegel_proef/templates/article/main.tex" files.txt
+      - name: Build stemwerk from main
+        if: inputs.stem == 'main'
+        run: python -m build stem --outdir stem-dist
+      - name: Install into a clean environment
+        run: |
+          python -m venv /tmp/user
+          extra=""
+          [ -d stem-dist ] && extra="--find-links stem-dist"
+          /tmp/user/bin/pip install $extra --find-links dist proefwerk
+          /tmp/user/bin/pip list | grep -E "proefwerk|stemwerk|^tiled "
+      - name: proef up, end to end
+        run: |
+          export PATH=/tmp/user/bin:$PATH
+          bash proef/scripts/smoke-up.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
