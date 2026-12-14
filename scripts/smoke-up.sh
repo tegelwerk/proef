@@ -16,6 +16,12 @@ curl -sf -o /dev/null "http://127.0.0.1:$PORT/write" || fail "dashboard route no
 curl -sf "http://127.0.0.1:$PORT/stem/health" | grep -q '"status":"ok"' || fail "stem not reachable through /stem"
 curl -sf -X POST -H 'Content-Type: application/json' -d '{"name":"smoke","template":"article"}' \
   "http://127.0.0.1:$PORT/api/projects" >/dev/null || fail "could not create a project"
-curl -sf "http://127.0.0.1:$PORT/api/config" | python -c \
-  "import json,sys; t=json.load(sys.stdin)['trail']; sys.exit(0 if t and t['connected'] else 1)" || fail "trail not connected to Tiled"
+# the trail connects to Tiled in the background: give it a moment
+ok=""
+for _ in $(seq 1 30); do
+  if curl -sf "http://127.0.0.1:$PORT/api/config" | python -c \
+    "import json,sys; t=json.load(sys.stdin)['trail']; sys.exit(0 if t and t['connected'] else 1)"; then ok=1; break; fi
+  sleep 1
+done
+[ -n "$ok" ] || fail "trail not connected to Tiled after 30 s"
 echo "smoke: proef up serves the dashboard, the API and stem, and the trail reaches Tiled"
