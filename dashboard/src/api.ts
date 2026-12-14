@@ -163,6 +163,38 @@ export type Config = {
   stem: { url: string; token: string };
   trail: { uri: string; connected: boolean; written: number; waiting: number; error: string | null } | null;
 };
+export type ReviewRow = { id: string; ref: string; agent?: string; started?: string; changes: number; decided: number; finished: unknown };
+export type ReceiptCheck = { status: string; note?: string; line?: number; still_in_paper?: boolean };
+export type Receipt = { id: string; kind: string; file?: string; line?: number; quote?: string; cite?: string; where?: string; what?: string; how?: string; result?: string; check?: ReceiptCheck };
+export type Finding = { id: string; severity?: string; where?: string; quote?: string; finding?: string; suggestion?: string; status?: string; receipts?: string[] };
+export type ReviewChange = {
+  sha: string;
+  subject: string;
+  message: string;
+  author: string;
+  time: string;
+  files: string[];
+  kind: "paper" | "record";
+  finding: string | null;
+  author_decision: string | null;
+  diff: string;
+  decision: { decision: "taken" | "left"; landed_as?: string; why?: string } | null;
+};
+export type ReviewView = {
+  id: string;
+  ref: string;
+  head: string;
+  base: string;
+  meta: Record<string, string>;
+  review: string;
+  items: PassItem[];
+  findings: Finding[];
+  receipts: Receipt[];
+  transcript: string;
+  commits: ReviewChange[];
+  problems: string[];
+  finished: { at: number; commit: string; statement: string } | null;
+};
 export type AgentsState = { present: boolean; current: boolean; version: number | null; ours: boolean; changed?: string[]; commit?: string | null };
 export type PassPreset = { key: string; label: string; prompt: string };
 export type PassSummary = {
@@ -297,6 +329,17 @@ export const api = {
   outline: (name: string) => call<OutlineRow[]>("GET", `${P(name)}/outline`),
   clone: (url: string, name?: string, main?: string) =>
     call<{ name: string; main: string }>("POST", "/projects/clone", { url, name: name || null, main: main || null }),
+  reviews: (name: string, fetch = false) =>
+    call<{ fetch_error: string | null; reviews: ReviewRow[] }>("GET", `${P(name)}/reviews${fetch ? "?fetch=true" : ""}`),
+  review: (name: string, id: string) => call<ReviewView>("GET", `${P(name)}/reviews/${encodeURIComponent(id)}`),
+  takeChange: (name: string, id: string, sha: string) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/take`),
+  leaveChange: (name: string, id: string, sha: string, why: string) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/leave`, { why }),
+  undecideChange: (name: string, id: string, sha: string) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/undecide`),
+  finishReview: (name: string, id: string, statement: string) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/finish`, { statement }),
   agents: (name: string) => call<AgentsState>("GET", `${P(name)}/agents`),
   writeAgents: (name: string) => call<AgentsState>("POST", `${P(name)}/agents`),
   passes: (name: string) => call<PassesView>("GET", `${P(name)}/passes`),

@@ -1,21 +1,12 @@
 import { Paper } from "@blueskyproject/finch";
-import DOMPurify from "dompurify";
-import { marked } from "marked";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, type PassItem, type PassReport, type PassesView } from "../api";
+import { inline, md } from "../lib/markdown";
 import { useEditor } from "../state";
 
 // Review -> Full-paper passes: the whole paper (and, if asked, its PDF) to the model with
 // one focus; back comes a Markdown report with action items to tick off and jump to.
-
-function md(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }) as string);
-}
-
-function inline(text: string): string {
-  return DOMPurify.sanitize(marked.parseInline(text, { async: false }) as string);
-}
 
 const when = (t: number) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 

@@ -92,7 +92,7 @@ code { font-size: 12px; }
 .note { margin: 6px 0; font-size: 14px; }
 .actions { display: flex; gap: 8px; margin-top: 6px; }
 .actions button, .review-bar button { padding: 4px 12px; border: 1px solid var(--rule); border-radius: 6px; background: white; cursor: pointer; }
-.actions button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+.actions button.primary, .review-bar button.primary { background: var(--accent); color: white; border-color: var(--accent); }
 .diff { background: #f8fafc; border: 1px solid #eef2f6; border-radius: 6px; padding: 8px; font-size: 12px; overflow: auto; white-space: pre-wrap; }
 .diff-add { background: #ecfdf3; display: block; } .diff-del { background: #fef3f2; display: block; }
 /* the words that changed inside a removed or added line */
@@ -277,3 +277,16 @@ table.rules select { padding: 2px 4px; border: 1px solid var(--rule); border-rad
 .pass-report h1 { font-size: 20px; } .pass-report h2 { font-size: 17px; margin-top: 1.4em; font-weight: 600; } .pass-report h3 { font-size: 15px; font-weight: 600; margin: 1em 0 0.3em; }
 .pass-report blockquote { margin: 0.5em 0; padding: 0.3em 0.8em; border-left: 3px solid var(--rule); color: #4a5563; }
 .pass-report code { font-size: 12px; background: #f3f5f8; padding: 0 3px; border-radius: 3px; }
+
+/* Review -> Incoming reviews */
+.badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px; background: #eef1f5; color: #4a5563; margin: 0 2px; }
+.badge.ok { background: #e3f4e8; color: #1d6b37; }
+.badge.bad { background: #fde8e8; color: #a12626; }
+.change { border: 1px solid #e6ebf1; border-radius: 6px; padding: 6px 8px; margin: 8px 0; }
+.change.taken { border-color: #b9e2c6; }
+.change.left { opacity: 0.6; }
+.change .review-bar input { font: inherit; font-size: 12px; padding: 2px 6px; border: 1px solid var(--rule); border-radius: 4px; width: 14em; }
+.findings { width: 100%; border-collapse: collapse; font-size: 13px; }
+.findings td, .findings th { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eef2f6; vertical-align: top; }
+.finish textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 4px; }
+.note { background: #f3f8ff; border-left: 3px solid #8fb3e8; padding: 6px 10px; margin: 8px 0; font-size: 14px; }

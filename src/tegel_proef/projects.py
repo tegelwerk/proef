@@ -72,12 +72,15 @@ def _identity() -> list[str]:
 _IDENT: list[str] | None = None
 
 
-def _git(root: Path, *args: str, check: bool = False, timeout: float = 30) -> subprocess.CompletedProcess[str]:
+def _git(
+    root: Path, *args: str, check: bool = False, timeout: float = 30, input_text: str | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *_identity(), *args],
         cwd=root,
         capture_output=True,
         text=True,
+        input=input_text,
         check=check,
         timeout=timeout,
         # a remote that wants a password fails at once instead of waiting for a prompt nobody sees

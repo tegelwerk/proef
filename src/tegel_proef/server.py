@@ -28,6 +28,7 @@ from . import passes as pa
 from . import proposals as props
 from . import regions as rg
 from . import repeats as rp
+from . import reviews as rv
 from . import rules as rl
 from . import summaries as sm
 from . import sweep as sw
@@ -66,6 +67,14 @@ class PassRequest(BaseModel):
     prompt: str = ""  # empty: the preset's own prompt
     with_pdf: bool = False  # attach the compiled PDF, so the model sees the figures
     model: str | None = None  # an alias; default passes.model, else best, else the edit model
+
+
+class LeaveChange(BaseModel):
+    why: str = ""
+
+
+class FinishReview(BaseModel):
+    statement: str  # the author's own closing words; they go into the record
 
 
 class PassItem(BaseModel):
@@ -786,6 +795,45 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         if out.get("pulled"):
             refresh_summaries(p)
         return out
+
+    # ---- incoming reviews: review/* branches from outside sessions -------------------------
+
+    def review_call(fn: Any, *args: Any) -> dict[str, Any]:
+        try:
+            return dict(fn(*args))
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        except Conflict as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.get("/projects/{name}/reviews", dependencies=[Depends(auth)])
+    def reviews_list(name: str, fetch: bool = False) -> dict[str, Any]:
+        p = project(name)
+        err = rv.fetch(p) if fetch else None
+        return {"fetch_error": err, "reviews": rv.listing(p)}
+
+    @app.get("/projects/{name}/reviews/{rid}", dependencies=[Depends(auth)])
+    def reviews_get(name: str, rid: str) -> dict[str, Any]:
+        return review_call(rv.get, project(name), rid)
+
+    @app.post("/projects/{name}/reviews/{rid}/changes/{sha}/take", dependencies=[Depends(auth)])
+    def reviews_take(name: str, rid: str, sha: str) -> dict[str, Any]:
+        p = project(name)
+        out = review_call(rv.accept, p, rid, sha)
+        refresh_summaries(p)
+        return out
+
+    @app.post("/projects/{name}/reviews/{rid}/changes/{sha}/leave", dependencies=[Depends(auth)])
+    def reviews_leave(name: str, rid: str, sha: str, body: LeaveChange) -> dict[str, Any]:
+        return review_call(rv.reject, project(name), rid, sha, body.why)
+
+    @app.post("/projects/{name}/reviews/{rid}/changes/{sha}/undecide", dependencies=[Depends(auth)])
+    def reviews_undecide(name: str, rid: str, sha: str) -> dict[str, Any]:
+        return review_call(rv.undecide, project(name), rid, sha)
+
+    @app.post("/projects/{name}/reviews/{rid}/finish", dependencies=[Depends(auth)])
+    def reviews_finish(name: str, rid: str, body: FinishReview) -> dict[str, Any]:
+        return review_call(rv.finish, project(name), rid, body.statement)
 
     # ---- AGENTS.md: rules for outside LLM sessions ----------------------------------------
 

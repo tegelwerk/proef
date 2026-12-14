@@ -17,6 +17,9 @@ sessions, audio and transcripts to:
                                      exchange as JSON bytes in the array "exchange"
           passes/<id>                one whole-paper pass: prompt, model, the Markdown
                                      report and which action items are done
+          reviews/<id>               one outside session's review branch: meta, report,
+                                     findings, receipts with their checks, transcript,
+                                     and the author's decision on each change
 
 Each accepted edit's commit names its proposal, the stem utterances behind it and
 this record's URI in git trailers (Proef-Proposal, Stem-Utterance, Proef-Trail), so
@@ -50,6 +53,7 @@ SPECS = {
     "proposals": "proef-proposal",
     "llm": "proef-llm-call",
     "passes": "proef-pass",  # whole-paper passes: the prompt, the report, the action items ticked
+    "reviews": "proef-review",  # outside sessions: meta, findings, receipts and checks, transcript, decisions
 }
 KINDS = tuple(SPECS)
 RETRY_S = 30.0
@@ -287,6 +291,18 @@ def _local(root: Path, kind: str) -> list[dict[str, Any]]:
         with contextlib.suppress(Exception):
             return list(json.loads((d / "proposals.json").read_text()).values())
         return []
+    if kind == "reviews":
+        from . import reviews as rv
+        from .projects import Project
+
+        out_r: list[dict[str, Any]] = []
+        for f in sorted((d / "reviews").glob("*.json")):
+            with contextlib.suppress(Exception):
+                r = rv.get(Project(root), f.stem)
+                rec = {k: v for k, v in r.items() if k != "commits"}
+                rec["commits"] = [{k: v for k, v in c.items() if k != "diff"} for c in r["commits"]]
+                out_r.append(rec)
+        return out_r
     if kind == "passes":
         out: list[dict[str, Any]] = []
         for f in sorted((d / "passes").glob("*.json")):
