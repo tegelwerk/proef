@@ -104,6 +104,7 @@ mark.word-add { background: #abefc6; color: #05603a; text-decoration: underline;
 .projects { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 14px; }
 .projects td, .projects th { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eef2f6; }
 .projects tr.active td { background: #eef4ff; }
+.projects input.alias { width: 14em; padding: 3px 6px; border: 1px solid var(--rule); border-radius: 4px; background: white; color: var(--ink); font: inherit; }
 .form-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin: 8px 0; }
 .form-row label, .setup label { display: flex; flex-direction: column; font-size: 13px; gap: 3px; }
 .form-row label.wide { flex: 1; min-width: 260px; }

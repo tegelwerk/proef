@@ -57,11 +57,13 @@ def _commands(p: Project) -> list[list[str]]:
     tex = ["pdflatex", "-synctex=1", "-interaction=nonstopmode", "-file-line-error", "-no-shell-escape",
            f"-output-directory={out}", main]  # fmt: skip
     cmds = [tex]
-    if re.search(r"\\bibliography\{", (p.root / p.main).read_text(errors="replace")):
+    if BIBFILES.search((p.root / p.main).read_text(errors="replace")):
         cmds.append(["bibtex", str(Path(out) / Path(main).stem)])
     return cmds + [tex, tex]
 
 
+# \bibliography{refs}, or the IUCr class's \referencelist[refs]
+BIBFILES = re.compile(r"\\(?:bibliography\{([^}]*)\}|referencelist\[([^\]]*)\])")
 BOX = re.compile(
     r"^(?P<kind>Overfull|Underfull) \\[hv]box (?P<what>\([^)]*\))?.*? (?:at lines? (?P<line>\d+)(?:--(?P<end>\d+))?|has occurred while \\output is active)"
 )
@@ -99,6 +101,33 @@ def parse_log(log: str, root: Path, base: Path | None = None) -> tuple[list[dict
         return None
 
     for k, ln in enumerate(lines):
+        if ln.startswith("!pdfTeX error:"):  # fatal, with no file:line; TeX wraps the log at 79
+            text = ln
+            for x in lines[k + 1 : k + 4]:
+                if not x.strip() or x.startswith(" ==>"):
+                    break
+                text += x
+            msg = re.sub(r"^!pdfTeX error:\s*(?:pdflatex\s*)?", "", text).strip()
+            src, line = current(), None
+            fm = re.search(r"\(file ([^)]+)\)", msg)
+            if fm and src:  # the line that names the file, for a figure
+                name = Path(fm.group(1)).name
+                for n, txt in enumerate((root / src).read_text(errors="replace").splitlines(), 1):
+                    if name in txt:
+                        line = n
+                        break
+            errors.append(
+                {
+                    "id": _problem_id("e", src, line, msg),
+                    "kind": "error",
+                    "file": src,
+                    "line": line,
+                    "message": msg,
+                    "context": "",
+                    "log": text,
+                }  # fmt: skip
+            )
+            continue
         m = FILE_LINE.match(ln)
         if m:
             rel = rel_of(m.group("file"))
@@ -167,6 +196,90 @@ def parse_log(log: str, root: Path, base: Path | None = None) -> tuple[list[dict
     return errors, warnings
 
 
+PNG = b"\x89PNG\r\n\x1a\n"
+MAGIC = {".png": [PNG], ".pdf": [b"%PDF"], ".jpg": [b"\xff\xd8\xff"], ".jpeg": [b"\xff\xd8\xff"]}
+GRAPHIC = re.compile(
+    r"(?:Cannot determine size of graphic in|File `|\(file)\s*(?P<path>[^\s'`)]+?\.(?:png|pdf|jpe?g|eps))"
+)
+
+
+def _file_trouble(path: Path) -> str | None:
+    """Why a file TeX could not use might be unusable: empty, or not what its name says
+    (a cloud-storage placeholder, a Git LFS pointer, an export that failed)."""
+    if not path.is_file():
+        return None
+    size = path.stat().st_size
+    if size == 0:
+        return "is empty (0 bytes)"
+    head = path.open("rb").read(64)
+    if head.startswith(b"version https://git-lfs"):
+        return "is a Git LFS pointer, not the file itself (run git lfs pull)"
+    magic = MAGIC.get(path.suffix.lower())
+    if magic and not any(head.startswith(m) for m in magic):
+        return f"is not a valid {path.suffix[1:].upper()} file ({size} bytes)"
+    return None
+
+
+def _explain(p: Project, errors: list[dict[str, Any]]) -> None:
+    """Add the likely cause to errors about figures that exist but cannot be read."""
+    for e in errors:
+        m = GRAPHIC.search(e.get("message", "") + " " + e.get("log", ""))
+        if not m:
+            continue
+        for base in (workdir(p), p.root):
+            why = _file_trouble(base / m.group("path"))
+            if why:
+                e["message"] += f" -- {m.group('path')} {why}"
+                break
+
+
+BLG_FATAL = re.compile(
+    r"^(I couldn't open (?:database|style) file .*|I found no (?:\\bibdata|\\bibstyle|database files).*"
+    r"|I was expecting .*|Illegal, .*|.*---line (\d+) of file (\S+).*)$"
+)
+
+
+def bibtex_problems(p: Project) -> list[dict[str, Any]]:
+    """Errors from bibtex's own log (.blg), which the LaTeX log does not show, and
+    bibliography files that hold no entries."""
+    out: list[dict[str, Any]] = []
+    main = (p.root / p.main).read_text(errors="replace") if (p.root / p.main).is_file() else ""
+    for m in BIBFILES.finditer(main):
+        for name in (n.strip() for n in (m.group(1) or m.group(2)).split(",") if n.strip()):
+            bib = workdir(p) / (name if name.endswith(".bib") else name + ".bib")
+            if not bib.is_file():
+                bib = p.root / bib.name
+            if bib.is_file() and "@" not in bib.read_text(errors="replace"):
+                rel = p.rel(bib)
+                why = _file_trouble(bib) or "has no entries"
+                msg = f"bibliography {rel} {why}: every citation stays undefined"
+                out.append({"id": _problem_id("b", rel, msg), "kind": "error", "file": rel, "line": 1, "message": msg})
+    blg = p.build / (Path(p.main).stem + ".blg")
+    if blg.is_file():
+        lines = blg.read_text(errors="replace").splitlines()
+        for k, ln in enumerate(lines):
+            f = BLG_FATAL.match(ln.strip())
+            if not f:
+                continue
+            msg, file, line = ln.strip(), None, None
+            if f.group(2):  # "---line 12 of file references.bib": the message is the line before
+                msg = (lines[k - 1].strip() + " " if k else "") + ln.strip()
+                line = int(f.group(2))
+                cand = workdir(p) / f.group(3)
+                with contextlib.suppress(ValueError):
+                    file = p.rel(cand) if cand.is_file() else None
+            out.append(
+                {
+                    "id": _problem_id("b", file, line, msg),
+                    "kind": "error",
+                    "file": file,
+                    "line": line,
+                    "message": f"bibtex: {msg}",
+                }  # fmt: skip
+            )
+    return out
+
+
 def compile_project(p: Project, timeout: float = 180) -> dict[str, Any]:
     lock = _locks.setdefault(str(p.root), threading.Lock())
     if not lock.acquire(timeout=timeout):
@@ -194,6 +307,8 @@ def compile_project(p: Project, timeout: float = 180) -> dict[str, Any]:
         logf = p.build / (Path(p.main).stem + ".log")
         log = logf.read_text(errors="replace") if logf.exists() else "\n".join(out)
         errors, warnings = parse_log(log, p.root, workdir(p))
+        _explain(p, errors)
+        errors += bibtex_problems(p)
         # a fresh PDF, or latexmk found it up to date (nothing changed) and succeeded
         pdf_ok = p.pdf.exists() and (p.pdf.stat().st_mtime >= t0 - 1 or code == 0)
         return {

@@ -1,5 +1,5 @@
 import { FinchAppLayout, type RouteItem } from "@blueskyproject/finch";
-import { EditorProvider } from "./state";
+import { EditorProvider, useEditor } from "./state";
 import ProjectsPage from "./pages/ProjectsPage";
 import WritePage from "./pages/WritePage";
 import ReviewPage from "./pages/ReviewPage";
@@ -36,10 +36,19 @@ const routes: RouteItem[] = [
   { path: "/settings", label: "Settings", element: <SettingsPage /> },
 ];
 
+// The open paper's short name (or its name) in the header, before the page title,
+// so it is always clear which paper Write, Review and the rest are showing.
+function Layout() {
+  const ed = useEditor();
+  const p = ed.project;
+  const title = p ? `proef · ${p.alias || p.name}` : "proef";
+  return <FinchAppLayout routes={routes} headerTitle={title} headerLogoUrl="/proef.svg" />;
+}
+
 export default function App() {
   return (
     <EditorProvider>
-      <FinchAppLayout routes={routes} headerTitle="proef" headerLogoUrl="/proef.svg" />
+      <Layout />
     </EditorProvider>
   );
 }

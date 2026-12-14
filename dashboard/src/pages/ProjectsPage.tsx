@@ -58,19 +58,29 @@ export default function ProjectsPage() {
       {err && <div className="error">{err}</div>}
       <table className="projects">
         <thead>
-          <tr><th>Project</th><th>Main file</th><th>PDF</th><th>Changed</th><th /></tr>
+          <tr><th>Project</th><th>Short name</th><th>Main file</th><th>PDF</th><th>Changed</th><th /></tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.name} className={ed.project?.name === r.name ? "active" : ""}>
               <td>{r.name}</td>
+              <td>
+                <AliasInput
+                  row={r}
+                  onSaved={async () => {
+                    load();
+                    if (ed.project?.name === r.name) await ed.openProject(r.name); // the header follows
+                  }}
+                  onError={setErr}
+                />
+              </td>
               <td>{r.main}</td>
               <td>{r.pdf ? "yes" : "—"}</td>
               <td>{new Date(r.modified * 1000).toLocaleString()}</td>
               <td><button onClick={() => open(r.name)}>Open</button></td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan={5} className="muted">No projects yet.</td></tr>}
+          {!rows.length && <tr><td colSpan={6} className="muted">No projects yet.</td></tr>}
         </tbody>
       </table>
       <h3>New project</h3>
@@ -105,5 +115,31 @@ export default function ProjectsPage() {
         Overleaf projects clone the same way, with the project's git address.
       </p>
     </Paper>
+  );
+}
+
+// A short name shown in the header while the paper is open; saved on Enter or leaving the field.
+function AliasInput({ row, onSaved, onError }: { row: ProjectRow; onSaved: () => void; onError: (m: string) => void }) {
+  const [v, setV] = useState(row.alias || "");
+  useEffect(() => setV(row.alias || ""), [row.alias]);
+  const save = async () => {
+    if (v.trim() === (row.alias || "")) return;
+    try {
+      await api.setAlias(row.name, v.trim());
+      onSaved();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  };
+  return (
+    <input
+      className="alias"
+      value={v}
+      maxLength={32}
+      placeholder={row.name}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+    />
   );
 }

@@ -3,8 +3,8 @@
 export type FileEntry = { path: string; kind: "text" | "figure" | "other"; size: number; main: boolean };
 export type Commit = { id: string; time: string; message: string; undoable?: boolean };
 export type VersionView = { id: string; message: string; files: { path: string; added: string; removed: string }[]; diff: string; undoable: boolean };
-export type ProjectInfo = { name: string; main: string; files: FileEntry[]; pdf: boolean; history: Commit[] };
-export type ProjectRow = { name: string; main: string; pdf: boolean; modified: number };
+export type ProjectInfo = { name: string; alias?: string; main: string; files: FileEntry[]; pdf: boolean; history: Commit[] };
+export type ProjectRow = { name: string; alias?: string; main: string; pdf: boolean; modified: number };
 export type LogLine = {
   id?: string;
   kind?: "error" | "warning" | "box";
@@ -267,6 +267,7 @@ export const api = {
   outline: (name: string) => call<OutlineRow[]>("GET", `${P(name)}/outline`),
   clone: (url: string, name?: string, main?: string) =>
     call<{ name: string; main: string }>("POST", "/projects/clone", { url, name: name || null, main: main || null }),
+  setAlias: (name: string, alias: string) => call<{ alias: string }>("PUT", `${P(name)}/alias`, { alias }),
   remote: (name: string, fetch = false) => call<RemoteState>("GET", `${P(name)}/remote${fetch ? "?fetch=true" : ""}`),
   setRemote: (name: string, url: string) => call<RemoteState>("PUT", `${P(name)}/remote`, { url }),
   push: (name: string) => call<RemoteState>("POST", `${P(name)}/push`),

@@ -160,3 +160,39 @@ def test_main_in_a_subfolder_finds_its_own_class_and_bibliography(tmp_path):
     (root / "jsr-paper/main.tex").write_text("\\documentclass{mine}\n\\begin{document}\n\\oops\n\\end{document}\n")
     bad = tex.compile_project(p)
     assert bad["errors"] and bad["errors"][0]["file"] == "jsr-paper/main.tex" and bad["errors"][0]["line"] == 3
+
+
+def test_empty_figures_and_bibliography_are_named(tmp_path):
+    """A 0-byte figure or bibliography (a cloud placeholder, a failed export) gets a
+    plain message instead of TeX's 'Cannot determine size' or silent undefined citations."""
+    import shutil
+
+    import pytest
+
+    from tegel_proef import compile as tex
+    from tegel_proef.projects import ProjectStore
+
+    assert tex._file_trouble(tmp_path) is None
+    (tmp_path / "a.png").write_bytes(b"")
+    assert tex._file_trouble(tmp_path / "a.png") == "is empty (0 bytes)"
+    (tmp_path / "b.png").write_text("version https://git-lfs.github.com/spec/v1\n")
+    assert "Git LFS" in tex._file_trouble(tmp_path / "b.png")
+    (tmp_path / "c.png").write_text("<html>not an image</html>")
+    assert "not a valid PNG" in tex._file_trouble(tmp_path / "c.png")
+    if not shutil.which("pdflatex"):
+        pytest.skip("no TeX")
+    root = tmp_path / "paper"
+    (root / "figs").mkdir(parents=True)
+    (root / ".proef").mkdir()
+    (root / ".proef/project.json").write_text('{"main": "main.tex"}')
+    (root / "figs/x.png").write_bytes(b"")
+    (root / "refs.bib").write_text("")
+    (root / "main.tex").write_text(
+        "\\documentclass{article}\\usepackage{graphicx}\n\\begin{document}\nA \\cite{k}.\n"
+        "\\includegraphics{figs/x.png}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n"
+    )
+    r = tex.compile_project(ProjectStore(tmp_path).get("paper"))
+    said = " | ".join(e["message"] for e in r["errors"])
+    assert "figs/x.png is empty (0 bytes)" in said
+    assert "refs.bib is empty (0 bytes)" in said
+    assert any(e["file"] == "main.tex" and e["line"] == 4 for e in r["errors"])

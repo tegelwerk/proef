@@ -57,3 +57,17 @@ def test_unbuilt_dashboard_says_how_to_build_it(tmp_path: Path):
     r = c.get("/")
     assert r.status_code == 503 and "build:package" in r.text
     assert c.get("/api/health").status_code == 200
+
+
+def test_a_project_can_have_a_short_name(tmp_path: Path):
+    c = _site(tmp_path, _web(tmp_path))
+    c.post("/api/projects", json={"name": "design_summary", "template": "article"})
+    assert c.get("/api/projects/design_summary").json()["alias"] == ""
+    assert c.put("/api/projects/design_summary/alias", json={"alias": "  JAC   geometry "}).json() == {
+        "alias": "JAC geometry"
+    }
+    assert c.get("/api/projects/design_summary").json()["alias"] == "JAC geometry"
+    assert c.get("/api/projects").json()[0]["alias"] == "JAC geometry"
+    assert c.put("/api/projects/design_summary/alias", json={"alias": "x" * 33}).status_code == 400
+    assert c.put("/api/projects/design_summary/alias", json={"alias": ""}).json() == {"alias": ""}
+    assert c.get("/api/projects/design_summary").json()["alias"] == ""

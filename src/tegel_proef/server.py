@@ -59,6 +59,10 @@ class CloneProject(BaseModel):
     main: str | None = None  # default: main.tex, else the first file with a documentclass
 
 
+class Alias(BaseModel):
+    alias: str = ""  # empty clears it
+
+
 class RemoteUrl(BaseModel):
     url: str
 
@@ -159,7 +163,17 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     @app.get("/projects/{name}", dependencies=[Depends(auth)])
     def get_project(name: str) -> dict[str, Any]:
         p = project(name)
-        return {"name": p.name, "main": p.main, "files": p.files(), "pdf": p.pdf.exists(), "history": p.history(10)}
+        return {
+            "name": p.name, "alias": p.alias, "main": p.main, "files": p.files(),
+            "pdf": p.pdf.exists(), "history": p.history(10),
+        }  # fmt: skip
+
+    @app.put("/projects/{name}/alias", dependencies=[Depends(auth)])
+    def set_alias(name: str, body: Alias) -> dict[str, Any]:
+        try:
+            return {"alias": project(name).set_alias(body.alias)}
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.get("/projects/{name}/file", dependencies=[Depends(auth)])
     def read_file(name: str, path: str) -> dict[str, Any]:

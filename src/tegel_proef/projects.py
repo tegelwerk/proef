@@ -103,6 +103,25 @@ class Project:
         return str(self.meta.get("main", "main.tex"))
 
     @property
+    def alias(self) -> str:
+        """A short name for the header ("JAC geometry"); empty when none is set."""
+        return str(self.meta.get("alias", "") or "")
+
+    def set_alias(self, alias: str) -> str:
+        alias = " ".join(alias.split())
+        if len(alias) > 32:
+            raise ProjectError("a short name is up to 32 characters")
+        f = self.root / META / "project.json"
+        meta = {**self.meta}
+        if alias:
+            meta["alias"] = alias
+        else:
+            meta.pop("alias", None)
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(json.dumps(meta, indent=1))
+        return alias
+
+    @property
     def build(self) -> Path:
         return self.root / ".build"
 
@@ -444,7 +463,15 @@ class ProjectStore:
         for d in sorted(self.root.iterdir()):
             if d.is_dir() and (d / META / "project.json").exists():
                 pr = Project(d)
-                out.append({"name": pr.name, "main": pr.main, "pdf": pr.pdf.exists(), "modified": d.stat().st_mtime})
+                out.append(
+                    {
+                        "name": pr.name,
+                        "alias": pr.alias,
+                        "main": pr.main,
+                        "pdf": pr.pdf.exists(),
+                        "modified": d.stat().st_mtime,
+                    }  # fmt: skip
+                )
         return out
 
     def get(self, name: str) -> Project:
