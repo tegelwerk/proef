@@ -283,6 +283,19 @@ const FIELDS: { group: string; title: string; help: string; keys: { key: string;
       { key: "max_chars", label: "source up to", unit: "characters" },
     ],
   },
+  {
+    group: "passes",
+    title: "Full-paper passes",
+    help: "Review -> Full-paper passes: the whole paper, and the PDF if asked, in one call",
+    keys: [
+      { key: "model", label: "model" },
+      { key: "timeout_s", label: "give up after", unit: "seconds" },
+      { key: "retries", label: "retries", unit: "(each sends the paper again)" },
+      { key: "max_chars", label: "source up to", unit: "characters" },
+      { key: "max_pdf_mb", label: "PDF up to", unit: "MB" },
+      { key: "max_output_tokens", label: "report up to", unit: "tokens" },
+    ],
+  },
 ];
 
 function ContextSettings({ project, onEditFile }: { project: string; onEditFile: (f: string) => void }) {

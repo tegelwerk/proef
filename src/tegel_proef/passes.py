@@ -310,7 +310,16 @@ def start(
             meta.update(status="done", seconds=round(time.time() - t0, 1))
             _save(p, meta, header + md + "\n")
         except Exception as exc:  # noqa: BLE001 - shown on the page
-            meta.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:500], seconds=round(time.time() - t0, 1))
+            took = round(time.time() - t0, 1)
+            what = f"{type(exc).__name__}: {exc}"[:500]
+            if "timeout" in what.lower() or "timed out" in what.lower():
+                limit = ctxconfig.load(p)["passes"]["timeout_s"]
+                what = (
+                    f"the model did not answer within {limit} s (gave up after {took:.0f} s). "
+                    "Raise passes.timeout_s under Paper -> Context, pick a faster model, or leave out the PDF. "
+                    f"({what})"
+                )
+            meta.update(status="failed", error=what, seconds=took)
             _save(p, meta)
         finally:
             _running.pop(str(p.root), None)

@@ -116,7 +116,9 @@ class MockLLM:
     def summary_completer(self) -> None:
         return None  # the mock writes no summaries
 
-    def completer(self, alias: str | None = None) -> Completer:
+    def completer(
+        self, alias: str | None = None, timeout: float | None = None, retries: int | None = None
+    ) -> Completer:
         def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> tuple[str, dict[str, Any]]:
             said = str(messages[-1]["content"]).split("\n", 1)[0]
             return json.dumps({"edits": [], "note": f"mock model: no edit proposed for {said}"}), {}
@@ -167,14 +169,23 @@ class RouterLLM:
         alias = self.config.get("summary_alias") or ("fast" if "fast" in self.aliases else self.default)
         return self.completer(alias)
 
-    def completer(self, alias: str | None = None) -> Completer:
+    def completer(
+        self, alias: str | None = None, timeout: float | None = None, retries: int | None = None
+    ) -> Completer:
+        """``timeout`` (seconds) and ``retries`` override router_settings for this
+        completer's calls: a whole-paper pass needs longer than an edit, and a retry
+        would send the whole paper again."""
         name = alias or self.default
         if name not in self.aliases:
             raise LLMError(f"unknown model alias {name!r}; have {self.aliases}")
 
         def complete(messages: list[dict[str, Any]], max_tokens: int | None = None) -> tuple[Any, ...]:
             msgs = messages if self.caching else strip_cache_control(messages)
-            extra = {"max_tokens": max_tokens + self.headroom} if max_tokens else {}
+            extra: dict[str, Any] = {"max_tokens": max_tokens + self.headroom} if max_tokens else {}
+            if timeout is not None:
+                extra["timeout"] = timeout
+            if retries is not None:
+                extra["num_retries"] = retries
             r = self.router().completion(model=name, messages=msgs, temperature=0, **extra)
             msg = r.choices[0].message
             raw = str(msg.content or "")

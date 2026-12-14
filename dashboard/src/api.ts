@@ -184,7 +184,14 @@ export type PassSummary = {
 };
 export type PassItem = { n: number; text: string; where: string | null; file: string | null; line: number | null; done: boolean };
 export type PassReport = PassSummary & { report: string; items: PassItem[] };
-export type PassesView = { presets: PassPreset[]; running: string | null; pdf: boolean; models: string[]; passes: PassSummary[] };
+export type PassesView = {
+  presets: PassPreset[];
+  running: string | null;
+  pdf: boolean;
+  models: string[];
+  timeout_s: number;
+  passes: PassSummary[];
+};
 export type RemoteState = {
   url: string | null;
   branch?: string;

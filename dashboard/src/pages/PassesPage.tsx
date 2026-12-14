@@ -187,12 +187,7 @@ export default function PassesPage() {
 
         <section className="pass-main">
           {!open && <div className="muted">Run a pass, or pick a report on the left.</div>}
-          {open && open.status === "running" && (
-            <div className="muted">
-              {open.label} is running: {Math.round(open.chars / 1000)}k characters of source
-              {open.with_pdf ? ` and a ${(open.pdf_bytes / 1e6).toFixed(1)} MB PDF` : ""} sent to {open.model || "the default model"}…
-            </div>
-          )}
+          {open && open.status === "running" && <Waiting pass={open} limit={view?.timeout_s || 900} />}
           {open && open.status === "failed" && <div className="error">The pass failed: {open.error}</div>}
           {open && open.status === "done" && (
             <ReportView report={open} onTick={tick} onGo={go} onDownload={download} onDelete={remove} />
@@ -257,5 +252,30 @@ function ReportView({
       )}
       <article className="pass-report" dangerouslySetInnerHTML={{ __html: html }} />
     </>
+  );
+}
+
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+// How long the model has had the paper, and when the pass gives up.
+function Waiting({ pass, limit }: { pass: PassReport; limit: number }) {
+  const [now, setNow] = useState(Date.now() / 1000);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const waited = Math.max(0, now - pass.created);
+  return (
+    <div className="muted">
+      <p>
+        {pass.label} is running: {Math.round(pass.chars / 1000)}k characters of source
+        {pass.with_pdf ? ` and a ${(pass.pdf_bytes / 1e6).toFixed(1)} MB PDF` : ""} sent to {pass.model || "the default model"}.
+      </p>
+      <p>
+        Waiting for the answer: <strong>{mmss(waited)}</strong> of at most {mmss(limit)}
+        {waited > limit + 30 && " (past the limit: the server will report the timeout shortly)"}. The call is logged under
+        Paper → Model calls when it ends, answered or not.
+      </p>
+    </div>
   );
 }

@@ -395,10 +395,18 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     def pass_model(p: Any, asked: str | None = None) -> tuple[Any, str]:
         aliases = getattr(model, "aliases", [])
         cfg = ctxconfig.load(p)
+        limit, retries = float(cfg["passes"]["timeout_s"]), int(cfg["passes"]["retries"])
+
+        def made(a: str | None) -> Any:
+            try:
+                return model.completer(a, timeout=limit, retries=retries)
+            except TypeError:  # a stand-in without per-call limits (tests)
+                return model.completer(a)
+
         for a in (asked, cfg["passes"]["model"], "best", cfg["model"]["edits"]):
             if a and a in aliases:
-                return llmlog.wrap(p, model.completer(a), a), a
-        return llmlog.wrap(p, model.completer(None), None), getattr(model, "default", "")
+                return llmlog.wrap(p, made(a), a), a
+        return llmlog.wrap(p, made(None), None), getattr(model, "default", "")
 
     @app.get("/projects/{name}/passes", dependencies=[Depends(auth)])
     def passes_list(name: str) -> dict[str, Any]:
@@ -408,6 +416,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             "running": pa.running(p),
             "pdf": p.pdf.exists(),
             "models": list(getattr(model, "aliases", [])),
+            "timeout_s": ctxconfig.load(p)["passes"]["timeout_s"],
             "passes": pa.all_passes(p),
         }
 

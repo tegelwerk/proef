@@ -156,3 +156,30 @@ def test_a_pass_records_the_version_it_read(tmp_path: Path):
     r = c.post("/projects/paper/passes?wait=true", json={"preset": "consistency"}).json()
     assert r["commit"] == p.history(1)[0]["id"]
     assert r["commit"][:8] in r["report"]
+
+
+def test_passes_get_their_own_time_limit_and_no_retries(tmp_path: Path):
+    """The router's 120 s and 2 retries suit an edit; a whole paper gets timeout_s and
+    passes.retries, and a timeout is reported in plain words."""
+    from tegel_proef.llm import RouterLLM
+
+    seen: dict[str, Any] = {}
+
+    class FakeRouter:
+        def completion(self, **kw):
+            seen.update(kw)
+            raise TimeoutError("Request timed out")
+
+    r = RouterLLM({"model_list": [{"model_name": "best", "litellm_params": {"model": "x/y"}}]})
+    r._router = FakeRouter()
+    r.aliases = ["best"]
+    c, p = _app(tmp_path, PassLLM())
+    app = create_app(Settings(projects=str(tmp_path / "projects"), router=None), llm=r)  # type: ignore[arg-type]
+    c = TestClient(app)
+    out = c.post("/projects/paper/passes?wait=true", json={"preset": "consistency"}).json()
+    assert seen["timeout"] == 900 and seen["num_retries"] == 0
+    assert out["status"] == "failed" and "did not answer within 900 s" in out["error"]
+    # the failed call is in the model-call log, with its error
+    last = json.loads((p.root / ".proef/llm-log.jsonl").read_text().splitlines()[-1])
+    assert last["purpose"] == "paper pass" and "timed out" in last["error"]
+    assert c.get("/projects/paper/passes").json()["timeout_s"] == 900
