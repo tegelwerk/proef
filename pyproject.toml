@@ -3,24 +3,35 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "tegel-proef"
+name = "proefwerk"
 version = "0.1.0"
 description = "proef: LaTeX editor for reviewing AI-assisted papers by voice (stem) and keyboard, with LLM edit proposals through a LiteLLM router (part of tegelwerk)"
-requires-python = ">=3.10"
+readme = "README.md"
+requires-python = ">=3.11"
 license = { text = "BSD-3-Clause" }
+authors = [{ name = "Peter Zwart" }]
 dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.29",
   "pyyaml>=6",
   "pydantic>=2",
+  # push-to-talk and the Tiled store for the edit trail come with stem
+  "stemwerk[server]>=0.0.1",
 ]
 
 [project.optional-dependencies]
 llm = ["litellm>=1.40,<1.96"]  # 1.96+ needs pydantic-settings>=2.14.1, which Tiled 0.2 forbids
+# everything for one machine: speech recognition and the model router
+mac = ["stemwerk[mlx]", "litellm>=1.40,<1.96"]  # Apple silicon (mlx-whisper); needs ffmpeg
+linux = ["stemwerk[whisper]", "litellm>=1.40,<1.96"]  # the Spark or any Linux (faster-whisper)
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.5", "mypy>=1.10", "types-PyYAML"]
 
 [project.scripts]
 proef = "tegel_proef.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/tegelwerk/proef"
+Source = "https://github.com/tegelwerk/proef"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tegel_proef"]

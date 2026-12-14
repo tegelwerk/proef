@@ -10,7 +10,7 @@
 
 # ============================== settings =====================================
 
-# Python environment holding tegel-stem, tegel-proef and tiled ("" = the active one,
+# Python environment holding stemwerk, proefwerk and tiled ("" = the active one,
 # else this repo's .venv if it exists)
 VENV="${VENV:-}"
 
@@ -74,10 +74,14 @@ fi
 missing=""
 for cmd in stem proef npm curl; do command -v "$cmd" >/dev/null 2>&1 || missing="$missing $cmd"; done
 [ "$TILED_ENABLED" = "1" ] && { command -v tiled >/dev/null 2>&1 || missing="$missing tiled"; }
-[ -n "$missing" ] && die "not found:$missing. Activate the environment with stem installed (pip install -e \"../stem[mlx]\" -e \".[dev,llm]\") or set VENV."
+[ -n "$missing" ] && die "not found:$missing. Activate the environment proef is installed in (pip install -e \".[mac]\", or \".[linux]\"; stem comes with it) or set VENV."
 [ -d "$REPO/dashboard/node_modules" ] || die "dashboard packages missing: (cd dashboard && npm install)"
-STEM_CLIENTS="${STEM_CLIENTS:-$REPO/../stem/clients/js}"
-[ -f "$STEM_CLIENTS/recorder.js" ] || die "stem's browser clients not found at $STEM_CLIENTS: clone tegelwerk/stem next to this repo, or set STEM_CLIENTS"
+# stem's browser clients: STEM_CLIENTS, else a stem checkout next to this repo, else the installed package
+if [ -z "${STEM_CLIENTS:-}" ]; then
+  STEM_CLIENTS="$REPO/../stem/clients/js"
+  [ -f "$STEM_CLIENTS/recorder.js" ] || STEM_CLIENTS="$(python -c 'import pathlib, tegel_stem; print(pathlib.Path(tegel_stem.__file__).parent / "static/clients/js")' 2>/dev/null)"
+fi
+[ -f "$STEM_CLIENTS/recorder.js" ] || die "stem's browser clients not found (${STEM_CLIENTS:-none}): pip install -e \".[mac]\" (or clone tegelwerk/stem next to this repo), or set STEM_CLIENTS"
 
 if [ "$EDITOR_ROUTER" != "mock" ]; then
   [ -f "$EDITOR_ROUTER" ] || die "router file not found: $EDITOR_ROUTER (set EDITOR_ROUTER, or EDITOR_ROUTER=mock)"

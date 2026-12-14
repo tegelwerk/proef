@@ -14,17 +14,16 @@ The browser talks only to the Vite server, which proxies both, so there is no cr
 
 ## Run it on your machine (macOS)
 
-You need Python 3.10+, Node 20+, and a TeX installation with latexmk, bibtex and synctex. MacTeX has all three; BasicTeX also works after `sudo tlmgr install latexmk`.
+You need Python 3.11+, Node 20+, ffmpeg, and a TeX installation with latexmk, bibtex and synctex. MacTeX has all three; BasicTeX also works after `sudo tlmgr install latexmk`.
 
 ```bash
-# 1. get the code: stem and proef side by side (the dashboard uses stem's browser clients from ../stem)
-git clone https://github.com/tegelwerk/stem
+# 1. get the code
 git clone https://github.com/tegelwerk/proef && cd proef
 
-# 2. one Python environment for stem and the editor
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e "../stem[mlx]"              # stem with mlx-whisper (Apple silicon; needs: brew install ffmpeg). Linux/Spark: ../stem[whisper]
-pip install -e ".[dev,llm]"
+# 2. one Python environment; stem (push-to-talk, the Tiled store) comes with proef
+conda create -n proef -c conda-forge python=3.12 nodejs=20 ffmpeg -y && conda activate proef
+pip install -e ".[mac]"                    # Apple silicon: stem with mlx-whisper, and the model router
+                                           # the Spark or any Linux: ".[linux]" (faster-whisper)
 proef check                                # TeX tools found?
 
 # 3. models: copy the example router and set your key(s)
@@ -36,7 +35,11 @@ proef check --router router.yaml
 cd dashboard && npm install && cd ..
 ```
 
-If stem is checked out elsewhere, set `STEM_CLIENTS` to its `clients/js` folder.
+proef is published on PyPI as `proefwerk` and stem as `stemwerk` (`proef` and `stem` were taken); the commands and imports are `proef` and `stem`. Until stem's first release is on PyPI, install it from GitHub first: `pip install "stemwerk[mlx] @ git+https://github.com/tegelwerk/stem"`.
+
+**Working on stem too?** Clone it next to proef and install it editable first, `pip install -e "../stem[mlx]" -e ".[dev,mac]"`; the editable stem satisfies proef's dependency, and the dashboard then uses `../stem/clients/js`. Otherwise it uses the clients inside the installed stem package. `STEM_CLIENTS` overrides both.
+
+**Releasing.** Push a tag `v<version>` matching `pyproject.toml` and the publish workflow puts the release on PyPI (stem first, when proef needs a new stem). Each repository needs a trusted publisher set up once on pypi.org: project `proefwerk` (or `stemwerk`), owner `tegelwerk`, repository `proef` (or `stem`), workflow `publish.yml`, environment `pypi`.
 
 **Coming from GLOSSY TeX?** Rename the projects folder (`mv ~/glossy-tex-projects ~/proef-projects`) or pass `--projects`. Old projects are converted the first time proef opens them: `.glossy-tex/`, `glossy-style.md` and `glossy-context.yaml` are renamed and the change is committed. Environment variables that started with `GLOSSY_` now start with `STEM_`.
 

@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      # stem from GitHub's main, so CI tests against the stem it will ship with
+      - run: pip install "stemwerk[server] @ git+https://github.com/tegelwerk/stem"
       - run: pip install -e ".[dev,llm]"
       - run: ruff check .
       - run: ruff format --check .
