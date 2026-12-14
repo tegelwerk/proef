@@ -22,6 +22,7 @@ export default function PassesPage() {
   const [open, setOpen] = useState<PassReport | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [fixing, setFixing] = useState<Set<number>>(new Set()); // action items being fixed
 
   const load = useCallback(async () => {
     if (!name) return;
@@ -97,6 +98,31 @@ export default function PassesPage() {
     } catch (e) {
       setErr(`${it.file} is not a file of this paper (${(e as Error).message})`);
     }
+  };
+
+  // each action item to a proposed edit, by its own model call; the fix joins Review -> Suggestions
+  const fixOne = async (it: PassItem) => {
+    if (!open) return;
+    setFixing((s) => new Set(s).add(it.n));
+    try {
+      const r = await api.fixPassItem(name, open.id, it.n);
+      setOpen(r.pass);
+      await ed.refreshProposals();
+      const bad = r.proposals.find((x) => x.status !== "pending");
+      if (bad) setErr(`Item ${it.n + 1}: ${bad.error || bad.note || bad.status}`);
+    } catch (e) {
+      setErr(`Item ${it.n + 1}: ${(e as Error).message}`);
+    } finally {
+      setFixing((s) => {
+        const t = new Set(s);
+        t.delete(it.n);
+        return t;
+      });
+    }
+  };
+  const fixAll = async () => {
+    if (!open) return;
+    for (const it of open.items.filter((x) => !x.done && !(x.fixes || []).length)) await fixOne(it);
   };
 
   const download = () => {
@@ -181,7 +207,18 @@ export default function PassesPage() {
           {open && open.status === "running" && <Waiting pass={open} limit={view?.timeout_s || 900} />}
           {open && open.status === "failed" && <div className="error">The pass failed: {open.error}</div>}
           {open && open.status === "done" && (
-            <ReportView report={open} onTick={tick} onGo={go} onDownload={download} onDelete={remove} />
+            <ReportView
+              report={open}
+              onTick={tick}
+              onGo={go}
+              onDownload={download}
+              onDelete={remove}
+              fixing={fixing}
+              onFix={fixOne}
+              onFixAll={fixAll}
+              statusOf={(id) => ed.proposals.find((x) => x.id === id)?.status}
+              onReview={() => nav("/review/suggestions")}
+            />
           )}
         </section>
       </div>
@@ -195,12 +232,22 @@ function ReportView({
   onGo,
   onDownload,
   onDelete,
+  fixing,
+  onFix,
+  onFixAll,
+  statusOf,
+  onReview,
 }: {
   report: PassReport;
   onTick: (it: PassItem) => void;
   onGo: (it: PassItem) => void;
   onDownload: () => void;
   onDelete: () => void;
+  fixing: Set<number>;
+  onFix: (it: PassItem) => void;
+  onFixAll: () => void;
+  statusOf: (proposalId: string) => string | undefined;
+  onReview: () => void;
 }) {
   // the action items are the checklist above; the rendered report leaves them out
   const html = useMemo(
@@ -223,7 +270,14 @@ function ReportView({
       </div>
       {report.items.length > 0 && (
         <div className="pass-items">
-          <h3>Action items <span className="muted small">{left} of {report.items.length} open</span></h3>
+          <h3>
+            Action items <span className="muted small">{left} of {report.items.length} open</span>{" "}
+            {report.items.some((i) => !i.done && !(i.fixes || []).length) && (
+              <button onClick={onFixAll} disabled={fixing.size > 0} title="one model call per item, one after another">
+                {fixing.size ? "Proposing fixes…" : "Propose fixes for all open items"}
+              </button>
+            )}
+          </h3>
           <ul>
             {report.items.map((it) => (
               <li key={it.n} className={it.done ? "done" : ""}>
@@ -235,7 +289,20 @@ function ReportView({
                 ) : (
                   it.where && <span className="where muted">{it.where}</span>
                 )}
-                <span dangerouslySetInnerHTML={{ __html: inline(it.text) }} />
+                <span className="item-text" dangerouslySetInnerHTML={{ __html: inline(it.text) }} />
+                <span className="item-fix">
+                  {(it.fixes || []).length > 0 ? (
+                    <button className="link" onClick={onReview} title="the proposed edit is in Review -> Suggestions">
+                      fix {statusOf(it.fixes![0]) || "proposed"}
+                    </button>
+                  ) : (
+                    !it.done && (
+                      <button onClick={() => onFix(it)} disabled={fixing.has(it.n)} title="a model call for this item only: a proposed edit to review">
+                        {fixing.has(it.n) ? "Fixing…" : "Fix"}
+                      </button>
+                    )
+                  )}
+                </span>
               </li>
             ))}
           </ul>

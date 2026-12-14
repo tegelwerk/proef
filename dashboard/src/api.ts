@@ -215,7 +215,15 @@ export type PassSummary = {
   items_total?: number;
   items_done?: number;
 };
-export type PassItem = { n: number; text: string; where: string | null; file: string | null; line: number | null; done: boolean };
+export type PassItem = {
+  n: number;
+  text: string;
+  where: string | null;
+  file: string | null;
+  line: number | null;
+  done: boolean;
+  fixes?: string[]; // proposals made from this item (Review -> Suggestions)
+};
 export type PassReport = PassSummary & { report: string; items: PassItem[] };
 export type PassesView = {
   presets: PassPreset[];
@@ -350,6 +358,8 @@ export const api = {
   passes: (name: string) => call<PassesView>("GET", `${P(name)}/passes`),
   startPass: (name: string, b: { preset: string; prompt: string; with_pdf: boolean; model?: string | null }) =>
     call<PassReport>("POST", `${P(name)}/passes`, b),
+  fixPassItem: (name: string, id: string, n: number) =>
+    call<{ proposals: Proposal[]; pass: PassReport }>("POST", `${P(name)}/passes/${id}/items/${n}/fix`),
   pass: (name: string, id: string) => call<PassReport>("GET", `${P(name)}/passes/${id}`),
   markPassItem: (name: string, id: string, n: number, done: boolean) =>
     call<PassReport>("PUT", `${P(name)}/passes/${id}/items/${n}`, { done }),

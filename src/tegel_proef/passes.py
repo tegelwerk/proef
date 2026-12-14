@@ -218,7 +218,11 @@ def get(p: Project, pid: str) -> dict[str, Any]:
     md = md_file.read_text(errors="replace") if md_file.is_file() else ""
     ticked = set(meta.get("done", []))
     md = with_ticks(md, ticked)
-    return {**meta, "report": md, "items": action_items(md)}
+    items = action_items(md)
+    fixes = meta.get("fixes") or {}
+    for it in items:
+        it["fixes"] = fixes.get(str(it["n"]), [])
+    return {**meta, "report": md, "items": items}
 
 
 def all_passes(p: Project) -> list[dict[str, Any]]:
@@ -329,3 +333,74 @@ def start(
     else:
         threading.Thread(target=work, name=f"proef-pass-{pid}", daemon=True).start()
     return get(p, pid)
+
+
+# ---- from an action item to a proposed edit ----------------------------------------------
+
+
+def _paragraph(text: str, line: int) -> tuple[int, int, str]:
+    """The paragraph (between blank lines) holding a line: start and end offsets, and its text."""
+    lines = text.splitlines(keepends=True)
+    if not lines:
+        return 0, 0, ""
+    k = max(0, min(line - 1, len(lines) - 1))
+    a = k
+    while a > 0 and lines[a - 1].strip():
+        a -= 1
+    b = k
+    while b + 1 < len(lines) and lines[b + 1].strip():
+        b += 1
+    start = sum(len(x) for x in lines[:a])
+    body = "".join(lines[a : b + 1]).rstrip("\n")
+    return start, start + len(body), body
+
+
+def fix(p: Project, pid: str, n: int, propose: Any) -> dict[str, Any]:
+    """One action item to a proposed edit, by its own model call: the item becomes a
+    typed remark on the paragraph it points to (or, for a general item, a remark the
+    editor routes to its places), and the proposal joins Review -> Suggestions,
+    grouped per pass. ``propose`` is the editor's remark-to-proposal call."""
+    r = get(p, pid)
+    item = next((i for i in r["items"] if i["n"] == n), None)
+    if item is None:
+        raise PassError("no such action item")
+    words = re.sub(r"\*\*(.+?)\*\*", r"\1", item["text"]).strip()
+    said = f"{words} (action item {n + 1} of a {r['label'].lower()} of the whole paper)"
+    ann: dict[str, Any] = {
+        "id": f"urn:proef:pass:{pid}:{n}",
+        "type": "Annotation",
+        "body": {"type": "TextualBody", "value": said},
+        "target": [],
+        "proef:pass": {"id": pid, "n": n, "label": r["label"]},
+    }
+    if item.get("file") and item.get("line"):
+        f = p.root / item["file"]
+        if not f.is_file() or ".." in item["file"]:
+            raise PassError(f"{item['file']} is not a file of this paper")
+        a, b, para = _paragraph(f.read_text(errors="replace"), int(item["line"]))
+        ann["target"] = [
+            {
+                "stem:kind": "source",
+                "source": item["file"],
+                "selector": [
+                    {"type": "TextPositionSelector", "start": a, "end": b},
+                    {"type": "TextQuoteSelector", "exact": para},
+                ],
+            }
+        ]
+    made = propose([ann])
+    tagged = []
+    for rec in made:
+        rec = dict(rec)
+        rec.update(
+            source="full-paper pass",
+            group=f"pass-{pid}",
+            group_label=f"fixes from the {r['label'].lower()} of {time.strftime('%d %b %H:%M', time.localtime(r['created']))}",
+            **{"pass": {"id": pid, "n": n}},
+        )
+        tagged.append(rec)
+    p.merge_proposals(tagged)
+    meta = json.loads(_meta_path(p, pid).read_text())
+    meta.setdefault("fixes", {})[str(n)] = [r["id"] for r in tagged]
+    _save(p, meta)
+    return {"proposals": tagged, "pass": get(p, pid)}

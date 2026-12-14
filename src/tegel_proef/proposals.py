@@ -163,6 +163,9 @@ def trailers(p: Project, recs: list[dict[str, Any]]) -> list[tuple[str, str]]:
     shown = recs[:MAX_TRAILER_RECORDS]
     out += [("Proef-Proposal", r["id"]) for r in shown]
     out += [("Stem-Utterance", u) for u in dict.fromkeys(u for r in shown for u in r.get("utterances") or [])]
+    passes = [r["pass"] for r in shown if r.get("pass")]
+    # the full-paper pass and its action item (numbered from 1, as on the page)
+    out += [("Proef-Pass", tag) for tag in dict.fromkeys(f"{x['id']}#{int(x['n']) + 1}" for x in passes)]
     out += [("Proef-Trail", uri) for r in shown if (uri := trail.record_uri(p.root, "proposals", r["id"]))]
     if len(recs) > len(shown):
         out.append(("Proef-More-Proposals", str(len(recs) - len(shown))))

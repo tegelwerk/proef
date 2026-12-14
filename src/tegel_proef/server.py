@@ -439,6 +439,28 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         except pa.PassError as e:
             raise HTTPException(400, str(e)) from e
 
+    @app.post("/projects/{name}/passes/{pid}/items/{n}/fix", dependencies=[Depends(auth)])
+    def passes_fix(name: str, pid: str, n: int, model_alias: str | None = None) -> dict[str, Any]:
+        """One action item to a proposed edit, in its own model call (Review -> Suggestions)."""
+        p = project(name)
+        paper_alias = ctxconfig.load(p)["model"]["edits"]
+        aliases = getattr(model, "aliases", [])
+        alias = model_alias if model_alias in aliases else (paper_alias if paper_alias in aliases else None)
+        complete = llmlog.wrap(p, model.completer(alias), alias)
+        paper = ctx.paper_context(p, cache=getattr(model, "caching", False))
+        route = llmlog.wrap(p, model.completer("fast"), "fast") if "fast" in aliases and alias != "fast" else None
+        lines = ctxconfig.load(p)["source_window"]["lines"]
+
+        def propose(anns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return list(props.propose_all(p, anns, complete, alias or model.default, lines, paper, route))
+
+        try:
+            out = pa.fix(p, pid, n, propose)
+        except pa.PassError as e:
+            raise HTTPException(400, str(e)) from e
+        refresh_summaries(p)
+        return out
+
     @app.get("/projects/{name}/passes/{pid}", dependencies=[Depends(auth)])
     def passes_get(name: str, pid: str) -> dict[str, Any]:
         try:

@@ -263,6 +263,27 @@ def build(p: Project, tiled_uri: str | None = None, tiled_api_key: str | None = 
     known = {c["sha"] for c in commits}
     landed: dict[str, str] = {}  # review commit sha -> the commit it landed as
 
+    # full-paper passes, from the version they read (fixes taken from their action items point here)
+    pass_nodes: dict[str, str] = {}
+    for ps in rec["passes"].values():
+        if ps.get("status") != "done" or not ps.get("commit"):
+            continue
+        full = _out(p, "rev-parse", "--verify", "--quiet", f"{ps['commit']}^{{commit}}").strip()
+        if full not in known:
+            continue
+        report = ps.get("report") or ""
+        if not report:
+            f = p.root / META / "passes" / f"{ps['id']}.md"
+            report = f.read_text(errors="replace") if f.is_file() else ""
+        ent = add({"@id": _id("ent", "pass", ps["id"]), "@type": "prov:Entity", "plan": p_pass, "how": "derived",
+                   "rationale": (ps.get("prompt") or "")[:2000] or "a full-paper pass", "agent": f"model {ps.get('model') or 'default'}",
+                   "summary": f"{ps.get('label')}: report with {len(pa.action_items(report))} action items",
+                   "source": {"uri": f"proef:paper/{pid}/pass/{ps['id']}", "sha256": _sha256(report)}})  # fmt: skip
+        pass_nodes[str(ps["id"])] = ent
+        add({"@id": _id("act", "pass", ps["id"]), "@type": "prov:Activity", "plan": p_pass, "kind": "derivation",
+             "used": [version(full)], "generated": [ent], "performed_by": f"model {ps.get('model') or 'default'}",
+             "rationale": ps.get("label") or "full-paper pass"})  # fmt: skip
+
     for c in commits:
         kind = _kind(c)
         t = c["trailers"]
@@ -309,6 +330,9 @@ def build(p: Project, tiled_uri: str | None = None, tiled_api_key: str | None = 
                     "agent": f"model {pr.get('model') or 'unknown'}",
                     "summary": f"proposed edit to {pr.get('file') or 'the paper'}, {pr.get('status')}",
                 }))  # fmt: skip
+            for tag in t.get("Proef-Pass", []):  # a fix proposed from a full-paper pass's action item
+                if tag.split("#")[0] in pass_nodes:
+                    evidence.append(pass_nodes[tag.split("#")[0]])
             row["why"] = "; ".join(
                 (rec["proposals"].get(x) or {}).get("instruction", "") for x in t.get("Proef-Proposal", [])
             )
@@ -363,25 +387,6 @@ def build(p: Project, tiled_uri: str | None = None, tiled_api_key: str | None = 
              "used": list(dict.fromkeys(used + evidence)), "generated": [version(c["sha"])], "performed_by": performer,
              "started_at": c["time"], "ended_at": c["committed"], "rationale": c["subject"] or "no message"})  # fmt: skip
         rows.append(row)
-
-    # full-paper passes, from the version they read
-    for ps in rec["passes"].values():
-        if ps.get("status") != "done" or not ps.get("commit"):
-            continue
-        full = _out(p, "rev-parse", "--verify", "--quiet", f"{ps['commit']}^{{commit}}").strip()
-        if full not in known:
-            continue
-        report = ps.get("report") or ""
-        if not report:
-            f = p.root / META / "passes" / f"{ps['id']}.md"
-            report = f.read_text(errors="replace") if f.is_file() else ""
-        ent = add({"@id": _id("ent", "pass", ps["id"]), "@type": "prov:Entity", "plan": p_pass, "how": "derived",
-                   "rationale": (ps.get("prompt") or "")[:2000] or "a full-paper pass", "agent": f"model {ps.get('model') or 'default'}",
-                   "summary": f"{ps.get('label')}: report with {len(pa.action_items(report))} action items",
-                   "source": {"uri": f"proef:paper/{pid}/pass/{ps['id']}", "sha256": _sha256(report)}})  # fmt: skip
-        add({"@id": _id("act", "pass", ps["id"]), "@type": "prov:Activity", "plan": p_pass, "kind": "derivation",
-             "used": [version(full)], "generated": [ent], "performed_by": f"model {ps.get('model') or 'default'}",
-             "rationale": ps.get("label") or "full-paper pass"})  # fmt: skip
 
     graph = {"@context": "pygrits-context.jsonld", "@graph": list(g.values())}
     return {
