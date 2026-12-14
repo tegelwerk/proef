@@ -89,11 +89,39 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 | --- | --- |
 | Projects | `~/proef-projects/<name>` (change with `--projects` or `STEM_TEX_PROJECTS`). Each is a git repository. |
 | Build output | `<project>/.build/` (PDF, SyncTeX, aux, log). Ignored by git. |
-| Annotations and proposals | `<project>/.proef/`. Ignored by git, so a paper's history holds only the paper. |
-| Inbox material | `<project>/.proef/inbox/`. Ignored by git: pasted reviews, notes and PDFs stay on this machine. |
+| Annotations and proposals | `<project>/.proef/` as the editor's working copy. Ignored by git, so a paper's history holds only the paper. |
+| The edit trail | The Tiled server stem uses (`start_all.sh` sets it up): every remark, proposal, decision and model call, under `proef/projects/<name>/`. See below. |
+| Inbox material | `<project>/.proef/inbox/`. Ignored by git, and not in the trail: pasted reviews, notes and PDFs stay on this machine. |
 | Settings (push key, model alias, mock speech) | This browser's local storage. |
 
-**Overleaf projects.** Clone the project with Overleaf's Git integration, create a project here by copying that folder, and push the commits back when done.
+### The paper in git, the trail in Tiled
+
+The paper goes to git, and to GitHub when the project has a remote: the LaTeX, figures and bibliography, one commit per accepted edit. Everything about *how* it changed goes to Tiled, next to stem's audio and transcripts:
+
+```
+proef/projects/<name>/
+  annotations/<id>   each remark as stem sent it (utterance, session, what it pointed at)
+  proposals/<id>     each proposal; updated as it is accepted, rejected or undone, with its commit
+  llm/<id>           each model call: a summary, and the whole exchange in the array "exchange"
+```
+
+Each accepted edit's commit ends with trailers that lead back there:
+
+```
+Voice edit: shorten this sentence
+
+Proef-Proposal: 3f2a9c81d0e4
+Stem-Utterance: <stem session>/<utterance>
+Proef-Trail: http://127.0.0.1:8000/api/v1/metadata/proef/projects/<name>/proposals/3f2a9c81d0e4
+```
+
+So the repository you share holds no remarks, and a remark is never more than one lookup away from the line it changed. Writes to Tiled happen in the background: if Tiled is down, editing goes on, and the trail is synced from `.proef/` when it is back (or at the next start). Without Tiled (`proef serve` with no `--tiled-uri` or `PROEF_TILED_URI`), the trail stays in `.proef/` only.
+
+### GitHub
+
+**Projects → Open from GitHub** clones a repository (an `https://` or `git@github.com:` address) and opens it. The repository's own files are left alone: the editor keeps `.build/` and `.proef/` out through `.git/info/exclude`. **Versions** shows the remote, how many versions are waiting to push and to pull, and **Push** and **Pull**; a project made here gets a remote by pasting the address there. Push and pull save unsaved typing as a save point first. Pull merges (never rebases), so the commits the trail names keep their ids; if a colleague changed the same lines, nothing changes and the clash is named. Push uses the GitHub sign-in of the machine running proef (`gh auth login`, or an SSH key); proef stores no credentials. Commits carry your name from your git config (or `PROEF_GIT_NAME` and `PROEF_GIT_EMAIL`).
+
+**Overleaf projects** clone the same way, with the project's git address from Overleaf's Git integration.
 
 ## Keys and shortcuts
 
@@ -162,7 +190,7 @@ Nothing is deleted: an undo or a restore is itself a new version, so it can be u
 
 ## Model calls, exactly
 
-Paper → **Model calls** lists every model call of the paper, newest first, filterable by what it was for (edit, region rewrite, routing, compile fix, house style, consistency, look over, repeat check, summaries, Inbox digest). Each shows the messages exactly as sent (every block, with the cache marker where the cached prefix ends), the parameters, the reply exactly as received (reasoning included), reasoning returned separately, and the text the editor then read, with token counts, time and any error. The log is `.proef/llm-log.jsonl` on this machine, never committed; `llm_log.keep` (300) sets how many calls are kept and `llm_log.enabled` turns it off.
+Paper → **Model calls** lists every model call of the paper, newest first, filterable by what it was for (edit, region rewrite, routing, compile fix, house style, consistency, look over, repeat check, summaries, Inbox digest). Each shows the messages exactly as sent (every block, with the cache marker where the cached prefix ends), the parameters, the reply exactly as received (reasoning included), reasoning returned separately, and the text the editor then read, with token counts, time and any error. The log is `.proef/llm-log.jsonl` on this machine, never committed, and every call also goes to the Tiled trail when there is one (the local log is trimmed, the trail is not); `llm_log.keep` (300) sets how many calls are kept and `llm_log.enabled` turns it off.
 
 ## Suggestions: what else should change
 

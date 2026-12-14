@@ -14,6 +14,7 @@ export type Word = { word: string; start_ms?: number; end_ms?: number };
 export type Clause = { index: number; text: string; links: number[] };
 export type Result = {
   utteranceId: string;
+  sessionId?: string | null; // the stem session: where the audio and transcript are kept
   text: string;
   words: Word[];
   links: { word: string; word_index: number; item: string; method: string; event_type?: string | null }[];
@@ -84,7 +85,7 @@ export class VoiceSession {
         const t = this.transcripts.get(id) || { text: "", words: [] };
         const links = m.links.links || [];
         const clauses: Clause[] = m.links.clauses?.length ? m.links.clauses : [{ index: 0, text: t.text, links: links.map((_: unknown, j: number) => j) }];
-        this.opt.onResult({ utteranceId: id, text: t.text, words: t.words, links, clauses, context: this.contexts.get(id) || {} });
+        this.opt.onResult({ utteranceId: id, sessionId: this.sessionId, text: t.text, words: t.words, links, clauses, context: this.contexts.get(id) || {} });
       }
     });
 

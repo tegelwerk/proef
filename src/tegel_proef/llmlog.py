@@ -2,7 +2,8 @@
 
 The server wraps each completer it hands out with ``wrap(project, completer, alias)``.
 Each call is recorded in ``.proef/llm-log.jsonl`` (on this machine, never
-committed): the messages as sent (cache markers included, after the router's own
+committed; also in the Tiled edit trail when one is configured, see trail.py):
+the messages as sent (cache markers included, after the router's own
 changes), the parameters, the reply as it came back (before reasoning is stripped),
 any reasoning the provider returned separately, the text the editor then used,
 token counts, time taken, and the error if the call failed. What the call was for is
@@ -18,7 +19,7 @@ import time
 import uuid
 from typing import Any
 
-from . import ctxconfig
+from . import ctxconfig, trail
 from .projects import META, Project
 
 _locks: dict[str, threading.Lock] = {}
@@ -83,6 +84,7 @@ def record(p: Project, entry: dict[str, Any]) -> None:
             lines = f.read_text().splitlines()
             if len(lines) > keep * 1.25:
                 f.write_text("\n".join(lines[-keep:]) + "\n")
+    trail.put(p.root, "llm", [entry])  # the Tiled copy keeps every call, also those trimmed here
 
 
 def entries(p: Project) -> list[dict[str, Any]]:

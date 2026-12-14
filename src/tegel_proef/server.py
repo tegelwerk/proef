@@ -22,7 +22,7 @@ from . import compile as tex
 from . import compile_fixes as cf
 from . import consistency as cs
 from . import context as ctx
-from . import ctxconfig, inbox, llmlog
+from . import ctxconfig, inbox, llmlog, trail
 from . import proposals as props
 from . import regions as rg
 from . import repeats as rp
@@ -40,6 +40,10 @@ class Settings(BaseModel):
     token: str | None = os.environ.get("STEM_TEX_TOKEN")
     stem_url: str = os.environ.get("STEM_URL", "http://127.0.0.1:8443")
     stem_token: str = os.environ.get("STEM_TOKEN", "dev")
+    # the edit trail (remarks, proposals, decisions, model calls): the Tiled server stem uses
+    tiled_uri: str | None = os.environ.get("PROEF_TILED_URI")
+    tiled_api_key: str | None = os.environ.get("PROEF_TILED_API_KEY")
+    tiled_root: str = os.environ.get("PROEF_TILED_ROOT", "proef")
     context_lines: int = 6
 
 
@@ -47,6 +51,16 @@ class NewProject(BaseModel):
     name: str
     template: str = "article"
     source: str | None = None  # a folder on this machine to copy instead of a template
+
+
+class CloneProject(BaseModel):
+    url: str  # https:// or ssh address of a git repository (GitHub, Overleaf's git address)
+    name: str | None = None  # default: the repository's name
+    main: str | None = None  # default: main.tex, else the first file with a documentclass
+
+
+class RemoteUrl(BaseModel):
+    url: str
 
 
 class FileWrite(BaseModel):
@@ -98,6 +112,12 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     store = ProjectStore(settings.projects)
     model = llm or load_llm(settings.router)
     app = FastAPI(title="proef editor")
+    if settings.tiled_uri:
+        trail.configure(trail.Trail(settings.tiled_uri, settings.tiled_api_key, settings.tiled_root))
+        for row in store.all():  # whatever was written while Tiled was away
+            trail.sync_project(store.root / row["name"])
+    else:
+        trail.configure(None)
 
     def auth(request: Request) -> None:
         if settings.token and request.headers.get("authorization") != f"Bearer {settings.token}":
@@ -121,6 +141,7 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
             "tex": tex.tools(),
             "llm": model.describe(),
             "stem": {"url": settings.stem_url, "token": settings.stem_token},
+            "trail": trail.status(),
         }
 
     @app.get("/projects", dependencies=[Depends(auth)])
@@ -622,6 +643,49 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         if not rec or rec.get("status") != "accepted" or not rec.get("commit"):
             raise HTTPException(400, "only an accepted edit with a commit can be undone")
         return version_undo(name, rec["commit"])
+
+    # ---- GitHub (any git remote) ---------------------------------------------------
+
+    @app.post("/projects/clone", dependencies=[Depends(auth)])
+    def clone_project(body: CloneProject) -> dict[str, Any]:
+        try:
+            p = store.clone(body.url, body.name, body.main)
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"name": p.name, "main": p.main}
+
+    @app.get("/projects/{name}/remote", dependencies=[Depends(auth)])
+    def remote(name: str, fetch: bool = False) -> dict[str, Any]:
+        return project(name).remote(fetch)
+
+    @app.put("/projects/{name}/remote", dependencies=[Depends(auth)])
+    def set_remote(name: str, body: RemoteUrl) -> dict[str, Any]:
+        try:
+            return project(name).set_remote(body.url)
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/projects/{name}/push", dependencies=[Depends(auth)])
+    def push(name: str) -> dict[str, Any]:
+        try:
+            return project(name).push()
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        except Conflict as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/projects/{name}/pull", dependencies=[Depends(auth)])
+    def pull(name: str) -> dict[str, Any]:
+        p = project(name)
+        try:
+            out = p.pull()
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        except Conflict as e:
+            raise HTTPException(409, str(e)) from e
+        if out.get("pulled"):
+            refresh_summaries(p)
+        return out
 
     @app.get("/projects/{name}/history", dependencies=[Depends(auth)])
     def history(name: str) -> list[dict[str, Any]]:

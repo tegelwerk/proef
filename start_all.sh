@@ -14,7 +14,7 @@
 # else this repo's .venv if it exists)
 VENV="${VENV:-}"
 
-# --- Tiled (storage for stem sessions, audio, transcripts, links) ---
+# --- Tiled (stem sessions, audio, transcripts, links; proef's edit trail) ---
 TILED_ENABLED="${TILED_ENABLED:-1}"                    # 0 = stem keeps everything in memory instead
 TILED_HOST="${TILED_HOST:-127.0.0.1}"
 TILED_PORT="${TILED_PORT:-8000}"
@@ -199,6 +199,11 @@ wait_for stem "http://$STEM_HOST:$STEM_PORT/health" 600 "$LOG_DIR/stem.log"
 EDITOR_ARGS="--host $EDITOR_HOST --port $EDITOR_PORT --projects $EDITOR_PROJECTS --stem-url http://$STEM_HOST:$STEM_PORT"
 [ "$EDITOR_ROUTER" != "mock" ] && EDITOR_ARGS="$EDITOR_ARGS --router $EDITOR_ROUTER"
 [ -n "$EDITOR_TOKEN" ] && EDITOR_ARGS="$EDITOR_ARGS --token $EDITOR_TOKEN"
+# the editor's trail (remarks, proposals, decisions, model calls) goes to the same Tiled as stem's
+# transcripts; the paper itself stays in git. Passed in the environment, not on the command line.
+if [ "$TILED_ENABLED" = "1" ]; then
+  export PROEF_TILED_URI="http://$TILED_HOST:$TILED_PORT" PROEF_TILED_API_KEY="$TILED_API_KEY"
+fi
 # shellcheck disable=SC2086
 start "editor   " "$LOG_DIR/editor.log" proef serve $EDITOR_ARGS
 wait_for editor "http://$EDITOR_HOST:$EDITOR_PORT/health" 60 "$LOG_DIR/editor.log"

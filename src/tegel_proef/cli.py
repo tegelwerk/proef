@@ -79,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--router", help="LiteLLM router YAML, or 'mock' (default: mock)")
     s.add_argument("--token", help="require this bearer token")
     s.add_argument("--stem-url", help="stem server for push-to-talk (default http://127.0.0.1:8443)")
+    s.add_argument("--tiled-uri", help="Tiled server for the edit trail (the one stem uses); default: none")
+    s.add_argument("--tiled-api-key", help="API key for that Tiled server")
     c = sub.add_parser("check", help="check TeX tools and the router config")
     c.add_argument("--router")
     b = sub.add_parser("bench", help="score each router alias on a fixed set of edit tasks")
@@ -166,12 +168,17 @@ def main(argv: list[str] | None = None) -> int:
         st.token = args.token
     if args.stem_url:
         st.stem_url = args.stem_url
+    if args.tiled_uri:
+        st.tiled_uri = args.tiled_uri
+    if args.tiled_api_key:
+        st.tiled_api_key = args.tiled_api_key
     try:
         app = create_app(st)
     except LLMError as e:
         print(f"router: {e}", file=sys.stderr)
         return 2
     print(f"projects in {st.projects}; models: {'mock' if not st.router or st.router == 'mock' else st.router}")
+    print(f"edit trail: {st.tiled_uri + ' (Tiled)' if st.tiled_uri else 'this machine only (no --tiled-uri)'}")
     uvicorn.run(app, host=args.host, port=args.port)
     return 0
 

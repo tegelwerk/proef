@@ -84,7 +84,7 @@ export function buildAnnotations(r: Result, pdf: PdfPaneHandle | null): Built {
               "stem:link": { word: t.word, word_index: t.word_index, method: t.method, unit: t.unit },
             },
       ),
-      "stem:utterance": { id: r.utteranceId, text: r.text },
+      "stem:utterance": { id: r.utteranceId, text: r.text, session: r.sessionId ?? null },
     });
   });
   const extras: Record<string, unknown>[] = [];
@@ -99,7 +99,7 @@ export function buildAnnotations(r: Result, pdf: PdfPaneHandle | null): Built {
       created: new Date().toISOString(),
       body: { type: "TextualBody", value: r.text, purpose: "editing" },
       target: extras,
-      "stem:utterance": { id: r.utteranceId, text: r.text },
+      "stem:utterance": { id: r.utteranceId, text: r.text, session: r.sessionId ?? null },
     });
     return { annotations, targets: all, untargeted: [] };
   }

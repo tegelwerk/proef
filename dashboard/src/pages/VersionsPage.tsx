@@ -1,6 +1,6 @@
 import { Paper } from "@blueskyproject/finch";
 import { Fragment, useEffect, useState } from "react";
-import { api, type Commit, type VersionView } from "../api";
+import { api, type Commit, type RemoteState, type VersionView } from "../api";
 import { useEditor } from "../state";
 
 // The paper's history: every accepted edit, save point, undo and restore is a version.
@@ -12,7 +12,14 @@ export default function VersionsPage() {
   const [open, setOpen] = useState<VersionView | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = () => ed.project && api.history(ed.project.name).then(setRows);
+  const [remote, setRemote] = useState<RemoteState | null>(null);
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [syncing, setSyncing] = useState<string | null>(null);
+  const load = () => {
+    if (!ed.project) return;
+    api.history(ed.project.name).then(setRows);
+    api.remote(ed.project.name).then(setRemote, () => setRemote(null));
+  };
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -37,8 +44,55 @@ export default function VersionsPage() {
     load();
   };
 
+  const sync = async (what: "push" | "pull" | "fetch" | "set") => {
+    if (what !== "set" && what !== "fetch" && !(await ed.save())) return;
+    setSyncing(what);
+    try {
+      const r =
+        what === "push" ? await api.push(name)
+        : what === "pull" ? await api.pull(name)
+        : what === "set" ? await api.setRemote(name, remoteUrl.trim())
+        : await api.remote(name, true);
+      setRemote(r);
+      if (what === "set") setRemoteUrl("");
+      if (what === "pull" && r.pulled) await ed.openProject(name); // files and file list may have changed
+      if (what === "pull") ed.say(r.pulled ? `Pulled ${r.pulled} version${r.pulled === 1 ? "" : "s"}` : "Already up to date");
+      if (what === "push") ed.say("Pushed");
+      if (r.error) ed.say(r.error);
+    } catch (e) {
+      ed.say((e as Error).message);
+    } finally {
+      setSyncing(null);
+      load();
+    }
+  };
+  const where = remote?.url?.replace(/^https:\/\/github\.com\//, "").replace(/^git@github\.com:/, "").replace(/\.git$/, "");
+
   return (
     <Paper size="full" title="Versions">
+      <div className="form-row remote">
+        {remote?.url ? (
+          <>
+            <span>
+              GitHub: <code>{where}</code> ({remote.branch})
+              {remote.ahead != null && (
+                <span className="muted small">
+                  {" "}· {remote.ahead} to push · {remote.behind} to pull
+                </span>
+              )}
+              {remote.ahead == null && <span className="muted small"> · not pushed yet</span>}
+            </span>
+            <button disabled={!!syncing} onClick={() => sync("pull")}>{syncing === "pull" ? "Pulling…" : "Pull"}</button>
+            <button className="primary" disabled={!!syncing} onClick={() => sync("push")}>{syncing === "push" ? "Pushing…" : "Push"}</button>
+            <button className="link" disabled={!!syncing} onClick={() => sync("fetch")} title="look for new versions on GitHub">check</button>
+          </>
+        ) : (
+          <>
+            <input value={remoteUrl} onChange={(e) => setRemoteUrl(e.target.value)} placeholder="GitHub repository address, to push this paper to" />
+            <button disabled={!remoteUrl.trim() || !!syncing} onClick={() => sync("set")}>Link</button>
+          </>
+        )}
+      </div>
       <p className="muted small">
         Undo reverses one version and keeps everything after it. Restore makes the whole paper as it was at that version.
         Both add a new version, so nothing is lost; unsaved typing is kept as a save point first.

@@ -12,6 +12,8 @@ export default function ProjectsPage() {
   const [template, setTemplate] = useState("article");
   const [folder, setFolder] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [gitUrl, setGitUrl] = useState("");
+  const [cloning, setCloning] = useState(false);
 
   const load = () => api.projects().then(setRows, (e: Error) => setErr(e.message));
   useEffect(() => {
@@ -34,6 +36,20 @@ export default function ProjectsPage() {
       await open(name.trim());
     } catch (e) {
       setErr((e as Error).message);
+    }
+  };
+
+  const clone = async () => {
+    setErr(null);
+    setCloning(true);
+    try {
+      const r = await api.clone(gitUrl.trim());
+      setGitUrl("");
+      await open(r.name);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setCloning(false);
     }
   };
 
@@ -72,9 +88,21 @@ export default function ProjectsPage() {
         </label>
         <button className="primary" disabled={!name.trim()} onClick={create}>Create and open</button>
       </div>
+      <h3>Open from GitHub</h3>
+      <div className="form-row">
+        <label className="wide">
+          Repository address
+          <input value={gitUrl} onChange={(e) => setGitUrl(e.target.value)} placeholder="https://github.com/owner/paper.git or git@github.com:owner/paper.git" />
+        </label>
+        <button className="primary" disabled={!gitUrl.trim() || cloning} onClick={clone}>{cloning ? "Cloning…" : "Clone and open"}</button>
+      </div>
       <p className="muted small">
-        Projects live in {ed.config?.projects || "the server's projects folder"}. Each is a git repository: every accepted voice edit is a commit.
-        To work on an Overleaf project, clone it with Overleaf's Git integration and copy that folder here.
+        Projects live in {ed.config?.projects || "the server's projects folder"}. Each is a git repository: every accepted voice edit is a commit,
+        and Versions pushes and pulls them. Only the paper goes to GitHub;{" "}
+        {ed.config?.trail
+          ? "what was said, proposed and decided goes to Tiled, and each commit names its record there."
+          : "what was said, proposed and decided stays on this machine (start the editor with a Tiled server to keep it there)."}{" "}
+        Overleaf projects clone the same way, with the project's git address.
       </p>
     </Paper>
   );

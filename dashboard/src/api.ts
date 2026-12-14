@@ -161,6 +161,16 @@ export type Config = {
   tex: Record<string, boolean>;
   llm: { mock: boolean; default: string; aliases: { alias: string; model: string }[] };
   stem: { url: string; token: string };
+  trail: { uri: string; connected: boolean; written: number; waiting: number; error: string | null } | null;
+};
+export type RemoteState = {
+  url: string | null;
+  branch?: string;
+  ahead?: number | null;
+  behind?: number | null;
+  unsaved?: boolean;
+  error?: string;
+  pulled?: number;
 };
 export type SourceHit = { path: string; line: number; column: number };
 export type PdfBox = { page: number; x: number; y: number; w: number; h: number };
@@ -255,6 +265,12 @@ export const api = {
   inboxGet: (name: string, id: string) => call<InboxItem & { text: string }>("GET", `${P(name)}/inbox/${id}`),
   inboxDelete: (name: string, id: string) => call<{ deleted: string }>("DELETE", `${P(name)}/inbox/${id}`),
   outline: (name: string) => call<OutlineRow[]>("GET", `${P(name)}/outline`),
+  clone: (url: string, name?: string, main?: string) =>
+    call<{ name: string; main: string }>("POST", "/projects/clone", { url, name: name || null, main: main || null }),
+  remote: (name: string, fetch = false) => call<RemoteState>("GET", `${P(name)}/remote${fetch ? "?fetch=true" : ""}`),
+  setRemote: (name: string, url: string) => call<RemoteState>("PUT", `${P(name)}/remote`, { url }),
+  push: (name: string) => call<RemoteState>("POST", `${P(name)}/push`),
+  pull: (name: string) => call<RemoteState>("POST", `${P(name)}/pull`),
   commit: (name: string, message: string) =>
     call<{ commit: string | null }>("POST", `${P(name)}/commit`, undefined, { message }),
 };

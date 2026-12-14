@@ -36,7 +36,7 @@ from typing import Any
 
 from tegel_proef import latex as lx
 
-from . import inbox
+from . import inbox, trail
 from . import regions as rg
 from . import summaries as sm
 from .llm import Complete
@@ -142,6 +142,33 @@ def _cursor(anns: list[dict[str, Any]]) -> tuple[str, int] | None:
     return None
 
 
+def _utterance_ids(anns: list[dict[str, Any]]) -> list[str]:
+    """The stem utterances behind a remark, as "<session>/<utterance>" when the
+    session is known: where its audio and transcript sit in stem's store."""
+    out = []
+    for a in anns:
+        u = a.get("stem:utterance") or {}
+        if u.get("id"):
+            out.append(f"{u['session']}/{u['id']}" if u.get("session") else str(u["id"]))
+    return list(dict.fromkeys(out))
+
+
+MAX_TRAILER_RECORDS = 20
+
+
+def trailers(p: Project, recs: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Git trailers tying a commit to its proposals, the utterances behind them and
+    their records in the Tiled edit trail."""
+    out: list[tuple[str, str]] = []
+    shown = recs[:MAX_TRAILER_RECORDS]
+    out += [("Proef-Proposal", r["id"]) for r in shown]
+    out += [("Stem-Utterance", u) for u in dict.fromkeys(u for r in shown for u in r.get("utterances") or [])]
+    out += [("Proef-Trail", uri) for r in shown if (uri := trail.record_uri(p.name, "proposals", r["id"]))]
+    if len(recs) > len(shown):
+        out.append(("Proef-More-Proposals", str(len(recs) - len(shown))))
+    return out
+
+
 def _group_key(ann: dict[str, Any], k: int) -> str:
     """Annotations of one spoken remark share its utterance (one per clause)."""
     u = ann.get("stem:utterance") or {}
@@ -185,6 +212,7 @@ def propose_all(
             "id": uuid.uuid4().hex[:12],
             "created": time.time(),
             "annotations": [a.get("id") for a in anns],
+            "utterances": _utterance_ids(anns),
             "instruction": utter or " ".join(c for c in clauses if c),
             "utterance": utter,
             "clauses": clauses,
@@ -379,7 +407,9 @@ def accept(p: Project, pid: str) -> dict[str, Any]:
         for f, cur, _, new in staged
     )
     swept = rec.get("kind") in ("follow-up", "style-rule", "repeat", "rule")
-    rec["commit"] = p.commit(rec["instruction"][:80] if swept else f"Voice edit: {rec['instruction'][:70]}")
+    rec["commit"] = p.commit(
+        rec["instruction"][:80] if swept else f"Voice edit: {rec['instruction'][:70]}", trailers(p, [rec])
+    )
     props[pid] = rec
     p.save_proposals(props)
     count(p, [rec], "accepted")
@@ -473,7 +503,9 @@ def accept_group(p: Project, group: str) -> dict[str, Any]:
     for f, (new, version) in texts.items():
         p.write(f, new, version)
     label = members[0].get("group_label") or group
-    commit = p.commit(f"{members[0].get('source', 'suggestions').capitalize()}: {label} ({len(done)} places)")
+    commit = p.commit(
+        f"{members[0].get('source', 'suggestions').capitalize()}: {label} ({len(done)} places)", trailers(p, done)
+    )
     now = time.time()
     for r in done:
         r.update({"status": "accepted", "accepted": now, "commit": commit})
