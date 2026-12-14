@@ -125,3 +125,38 @@ def test_router_usage_comes_back_through_litellm() -> None:
         r.caching is True
         and RouterLLM({"prompt_caching": False, "model_list": r.config["model_list"]}).caching is False
     )
+
+
+def test_main_in_a_subfolder_finds_its_own_class_and_bibliography(tmp_path):
+    """TeX runs in the main file's folder (jsr-paper/iucr.cls next to jsr-paper/main.tex),
+    and the project root is searched too; errors and SyncTeX name project paths."""
+    import shutil
+
+    import pytest
+
+    from tegel_proef import compile as tex
+    from tegel_proef.projects import ProjectStore
+
+    if not shutil.which("pdflatex"):
+        pytest.skip("no TeX")
+    root = tmp_path / "paper"
+    (root / "jsr-paper").mkdir(parents=True)
+    (root / ".proef").mkdir()
+    (root / ".proef/project.json").write_text('{"main": "jsr-paper/main.tex"}')
+    (root / "jsr-paper/mine.cls").write_text("\\NeedsTeXFormat{LaTeX2e}\\ProvidesClass{mine}\\LoadClass{article}\n")
+    (root / "shared.tex").write_text("From the root.\n")  # named from the root
+    (root / "jsr-paper/refs.bib").write_text("@article{a, title={T}, author={A}, journal={J}, year={2020}}\n")
+    (root / "jsr-paper/main.tex").write_text(
+        "\\documentclass{mine}\n\\begin{document}\nHello \\cite{a}.\n\\input{shared}\n\n"
+        "\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n"
+    )
+    p = ProjectStore(tmp_path).get("paper")
+    r = tex.compile_project(p)
+    assert r["pdf"] and not r["errors"], r["log_tail"]
+    assert not [w for w in r["warnings"] if w.get("key") == "a"]  # the bibliography was found
+    assert tex.pdf_to_source(p, 1, 150, 130)[0]["path"] == "jsr-paper/main.tex"
+    again = tex.compile_project(p)  # nothing changed: latexmk does nothing, the PDF still counts
+    assert again["pdf"]
+    (root / "jsr-paper/main.tex").write_text("\\documentclass{mine}\n\\begin{document}\n\\oops\n\\end{document}\n")
+    bad = tex.compile_project(p)
+    assert bad["errors"] and bad["errors"][0]["file"] == "jsr-paper/main.tex" and bad["errors"][0]["line"] == 3

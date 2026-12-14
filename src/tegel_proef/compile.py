@@ -10,6 +10,7 @@ Without latexmk, pdflatex and bibtex are run in the usual order.
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import shutil
 import subprocess
@@ -31,16 +32,33 @@ def tools() -> dict[str, bool]:
     return {t: bool(shutil.which(t)) for t in ("latexmk", "pdflatex", "bibtex", "biber", "synctex")}
 
 
+def workdir(p: Project) -> Path:
+    """TeX runs in the main file's folder, as latexmk or make would there: a class,
+    style, .bst or \\input next to main.tex (jsr-paper/iucr.cls) is found."""
+    return (p.root / p.main).parent
+
+
+def _env(p: Project) -> dict[str, str]:
+    """... and the project root is searched too, for files named from the root."""
+    root = str(p.root.resolve())
+    env = dict(os.environ)
+    for var in ("TEXINPUTS", "BIBINPUTS", "BSTINPUTS"):
+        # a trailing separator keeps TeX's own search path after ours
+        env[var] = os.pathsep.join([".", root, env.get(var, "")])
+    return env
+
+
 def _commands(p: Project) -> list[list[str]]:
-    main = p.main
+    main = Path(p.main).name
+    out = os.path.relpath(p.build, workdir(p))
     if shutil.which("latexmk"):
         return [["latexmk", "-pdf", "-synctex=1", "-interaction=nonstopmode", "-file-line-error",
-                 "-no-shell-escape", "-outdir=.build", main]]  # fmt: skip
+                 "-no-shell-escape", f"-outdir={out}", main]]  # fmt: skip
     tex = ["pdflatex", "-synctex=1", "-interaction=nonstopmode", "-file-line-error", "-no-shell-escape",
-           "-output-directory=.build", main]  # fmt: skip
+           f"-output-directory={out}", main]  # fmt: skip
     cmds = [tex]
-    if re.search(r"\\bibliography\{", (p.root / main).read_text(errors="replace")):
-        cmds.append(["bibtex", str(Path(".build") / Path(main).stem)])
+    if re.search(r"\\bibliography\{", (p.root / p.main).read_text(errors="replace")):
+        cmds.append(["bibtex", str(Path(out) / Path(main).stem)])
     return cmds + [tex, tex]
 
 
@@ -57,7 +75,7 @@ def _problem_id(*parts: Any) -> str:
     return hashlib.sha1("|".join(str(x) for x in parts).encode()).hexdigest()[:10]
 
 
-def parse_log(log: str, root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def parse_log(log: str, root: Path, base: Path | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Errors (with file and line, from -file-line-error) and warnings. TeX names no file
     for a warning, so the file is the innermost project .tex file open at that point of
     the log (TeX writes "(./file.tex" when it opens a file and ")" when it closes it).
@@ -66,10 +84,12 @@ def parse_log(log: str, root: Path) -> tuple[list[dict[str, Any]], list[dict[str
     lines = log.splitlines()
     stack: list[str] = []
 
+    where = (base or root).resolve()  # the folder TeX ran in: log paths are relative to it
+
     def rel_of(f: str) -> str:
         rel = f[2:] if f.startswith("./") else f
         with contextlib.suppress(ValueError):
-            rel = str(Path(f).resolve().relative_to(root.resolve())) if Path(f).is_absolute() else rel
+            rel = str((where / f).resolve().relative_to(root.resolve()))
         return rel
 
     def current() -> str | None:
@@ -160,7 +180,9 @@ def compile_project(p: Project, timeout: float = 180) -> dict[str, Any]:
         code = 0
         for cmd in _commands(p):
             try:
-                r = subprocess.run(cmd, cwd=p.root, capture_output=True, text=True, timeout=timeout)
+                r = subprocess.run(
+                    cmd, cwd=workdir(p), env=_env(p), capture_output=True, text=True, errors="replace", timeout=timeout
+                )
             except subprocess.TimeoutExpired:
                 return {
                     "ok": False,
@@ -171,8 +193,9 @@ def compile_project(p: Project, timeout: float = 180) -> dict[str, Any]:
             code = code or r.returncode
         logf = p.build / (Path(p.main).stem + ".log")
         log = logf.read_text(errors="replace") if logf.exists() else "\n".join(out)
-        errors, warnings = parse_log(log, p.root)
-        pdf_ok = p.pdf.exists() and p.pdf.stat().st_mtime >= t0 - 1
+        errors, warnings = parse_log(log, p.root, workdir(p))
+        # a fresh PDF, or latexmk found it up to date (nothing changed) and succeeded
+        pdf_ok = p.pdf.exists() and (p.pdf.stat().st_mtime >= t0 - 1 or code == 0)
         return {
             "ok": pdf_ok and not errors,
             "pdf": pdf_ok,
@@ -210,6 +233,7 @@ def source_to_pdf(p: Project, rel: str, line: int, column: int = 0) -> list[dict
         cwd=p.build,
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=30,
     )
     boxes, cur = [], {}

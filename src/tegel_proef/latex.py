@@ -48,6 +48,7 @@ def synctex_edit(pdf: str | Path, page: int, x: float, y: float) -> list[SyncHit
         cwd=pdf.parent,
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=30,
     ).stdout
     hits: list[SyncHit] = []
