@@ -1,6 +1,6 @@
 import { Paper } from "@blueskyproject/finch";
 import { Fragment, useEffect, useState } from "react";
-import { api, type Commit, type RemoteState, type VersionView } from "../api";
+import { api, type AgentsState, type Commit, type RemoteState, type VersionView } from "../api";
 import { useEditor } from "../state";
 
 // The paper's history: every accepted edit, save point, undo and restore is a version.
@@ -15,10 +15,12 @@ export default function VersionsPage() {
   const [remote, setRemote] = useState<RemoteState | null>(null);
   const [remoteUrl, setRemoteUrl] = useState("");
   const [syncing, setSyncing] = useState<string | null>(null);
+  const [agents, setAgents] = useState<AgentsState | null>(null);
   const load = () => {
     if (!ed.project) return;
     api.history(ed.project.name).then(setRows);
     api.remote(ed.project.name).then(setRemote, () => setRemote(null));
+    api.agents(ed.project.name).then(setAgents, () => setAgents(null));
   };
   useEffect(() => {
     load();
@@ -66,6 +68,16 @@ export default function VersionsPage() {
       load();
     }
   };
+  const writeAgents = async () => {
+    try {
+      const r = await api.writeAgents(name);
+      setAgents(r);
+      ed.say(r.changed?.length ? `Wrote ${r.changed.join(" and ")} (a new version)` : "AGENTS.md is up to date");
+      load();
+    } catch (e) {
+      ed.say((e as Error).message);
+    }
+  };
   const where = remote?.url?.replace(/^https:\/\/github\.com\//, "").replace(/^git@github\.com:/, "").replace(/\.git$/, "");
 
   return (
@@ -92,6 +104,19 @@ export default function VersionsPage() {
             <button disabled={!remoteUrl.trim() || !!syncing} onClick={() => sync("set")}>Link</button>
           </>
         )}
+      </div>
+      <div className="form-row agents-row">
+        <span>
+          Rules for outside LLMs (<code>AGENTS.md</code>):{" "}
+          {!agents ? "…" : !agents.present ? "not in this paper yet" : agents.current ? "up to date" : agents.ours ? "an older version" : "your own file, without proef's rules"}
+        </span>
+        {agents && !agents.current && (
+          <button onClick={writeAgents}>{agents.present ? "Update" : "Add"}</button>
+        )}
+        <span className="muted small">
+          A voice or coding session that clones this paper reads them: work on a review branch, leave a report, findings,
+          receipts and a summarized transcript, one commit per finding, never touch main.
+        </span>
       </div>
       <p className="muted small">
         Undo reverses one version and keeps everything after it. Restore makes the whole paper as it was at that version.

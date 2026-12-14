@@ -163,6 +163,7 @@ export type Config = {
   stem: { url: string; token: string };
   trail: { uri: string; connected: boolean; written: number; waiting: number; error: string | null } | null;
 };
+export type AgentsState = { present: boolean; current: boolean; version: number | null; ours: boolean; changed?: string[]; commit?: string | null };
 export type PassPreset = { key: string; label: string; prompt: string };
 export type PassSummary = {
   id: string;
@@ -296,6 +297,8 @@ export const api = {
   outline: (name: string) => call<OutlineRow[]>("GET", `${P(name)}/outline`),
   clone: (url: string, name?: string, main?: string) =>
     call<{ name: string; main: string }>("POST", "/projects/clone", { url, name: name || null, main: main || null }),
+  agents: (name: string) => call<AgentsState>("GET", `${P(name)}/agents`),
+  writeAgents: (name: string) => call<AgentsState>("POST", `${P(name)}/agents`),
   passes: (name: string) => call<PassesView>("GET", `${P(name)}/passes`),
   startPass: (name: string, b: { preset: string; prompt: string; with_pdf: boolean; model?: string | null }) =>
     call<PassReport>("POST", `${P(name)}/passes`, b),

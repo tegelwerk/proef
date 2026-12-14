@@ -114,7 +114,7 @@ The microphone works on `localhost` without HTTPS. To use the editor from anothe
 | **Projects** | open or create a paper |
 | **Write** | source and PDF (TeX, Both or PDF), push-to-talk, Inbox; **Log** in the toolbar opens the compile log, and a failed compile opens it by itself |
 | **Review** | proposed edits, accepted or rejected; **Full-paper passes**: the whole paper (and, if asked, the compiled PDF) to the model with one focus (a consistency pass, a mock external review, clarity and structure, or your own prompt); back comes a Markdown report whose action items you tick off and jump to by `file:line`, and download as `.md` |
-| **Versions** | the paper's history: every accepted edit, save point, undo and restore; see each version's changes, undo one, or restore the paper to it |
+| **Versions** | the paper's history: every accepted edit, save point, undo and restore; see each version's changes, undo one, or restore the paper to it; GitHub push and pull; and **Rules for outside LLMs**: writes `AGENTS.md` (and a pointer in `CLAUDE.md`) into the paper, the rules a voice or coding session follows: work on a `review/<date>-<topic>` branch, leave `reviews/<id>/` with `review.md`, `findings.json`, `receipts.jsonl` and a summarized `transcript.md`, one commit per finding with trailers, never touch main |
 | **Paper** | what the model knows about this paper, kept with the paper: Context (`proef-context.yaml`), House style (`proef-style.md`), Summaries, What is sent |
 | **Settings** | this browser: push-to-talk key, tokens, mock speech, auto-compile, a model override; and what the servers report (TeX tools, router aliases) |
 

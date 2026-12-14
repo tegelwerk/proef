@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from . import agents as ag
 from . import compile as tex
 from . import compile_fixes as cf
 from . import consistency as cs
@@ -785,6 +786,17 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         if out.get("pulled"):
             refresh_summaries(p)
         return out
+
+    # ---- AGENTS.md: rules for outside LLM sessions ----------------------------------------
+
+    @app.get("/projects/{name}/agents", dependencies=[Depends(auth)])
+    def agents_state(name: str) -> dict[str, Any]:
+        return ag.status(project(name))
+
+    @app.post("/projects/{name}/agents", dependencies=[Depends(auth)])
+    def agents_write(name: str) -> dict[str, Any]:
+        """Add or update the rules in AGENTS.md (and a CLAUDE.md pointer), as a commit."""
+        return ag.write(project(name))
 
     @app.get("/projects/{name}/history", dependencies=[Depends(auth)])
     def history(name: str) -> list[dict[str, Any]]:
