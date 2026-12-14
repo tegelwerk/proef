@@ -214,6 +214,8 @@ export type PassSummary = {
   pdf_bytes: number;
   items_total?: number;
   items_done?: number;
+  received_chars?: number; // the answer so far, while it streams in
+  late?: boolean; // the answer came after proef had given the pass up
 };
 export type PassItem = {
   n: number;
@@ -360,6 +362,7 @@ export const api = {
     call<PassReport>("POST", `${P(name)}/passes`, b),
   fixPassItem: (name: string, id: string, n: number) =>
     call<{ proposals: Proposal[]; pass: PassReport }>("POST", `${P(name)}/passes/${id}/items/${n}/fix`),
+  cancelPass: (name: string, id: string) => call<PassReport>("POST", `${P(name)}/passes/${id}/cancel`),
   pass: (name: string, id: string) => call<PassReport>("GET", `${P(name)}/passes/${id}`),
   markPassItem: (name: string, id: string, n: number, done: boolean) =>
     call<PassReport>("PUT", `${P(name)}/passes/${id}/items/${n}`, { done }),

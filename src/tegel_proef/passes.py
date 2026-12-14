@@ -80,6 +80,7 @@ _ITEM = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*(?:`(?P<where>[^`]+)`)?\s*(?P<text
 _WHERE = re.compile(r"^(?P<file>[^:\s]+\.(?:tex|bib|sty|cls)):(?P<line>\d+)(?:-\d+)?$")
 
 _running: dict[str, str] = {}  # project root -> id of the pass running
+GRACE = 30.0  # seconds past passes.timeout_s before proef gives a pass up itself
 _lock = threading.Lock()
 
 
@@ -209,11 +210,35 @@ def _save(p: Project, meta: dict[str, Any], md: str | None = None) -> None:
     trail.put(p.root, "passes", [rec])
 
 
+def _settle(p: Project, meta: dict[str, Any]) -> dict[str, Any]:
+    """A pass marked running that no thread of this editor runs was cut off (the editor stopped)."""
+    if meta.get("status") == "running" and _running.get(str(p.root)) != meta.get("id"):
+        meta.update(status="failed", error="interrupted: the editor stopped while the pass was running")
+        with contextlib.suppress(OSError):
+            _meta_path(p, meta["id"]).write_text(json.dumps(meta, indent=1))
+    return meta
+
+
+def cancel(p: Project, pid: str) -> dict[str, Any]:
+    """Give up a running pass now; a late answer still appears, marked late."""
+    f = _meta_path(p, pid)
+    if not f.is_file():
+        raise PassError("no such pass")
+    with _lock:
+        meta = json.loads(f.read_text())
+        if meta.get("status") == "running":
+            meta.update(status="failed", error="cancelled by the author")
+            f.write_text(json.dumps(meta, indent=1))
+        if _running.get(str(p.root)) == pid:
+            _running.pop(str(p.root), None)
+    return get(p, pid)
+
+
 def get(p: Project, pid: str) -> dict[str, Any]:
     f = _meta_path(p, pid)
     if not f.is_file():
         raise PassError("no such pass")
-    meta = json.loads(f.read_text())
+    meta = _settle(p, json.loads(f.read_text()))
     md_file = f.with_suffix(".md")
     md = md_file.read_text(errors="replace") if md_file.is_file() else ""
     ticked = set(meta.get("done", []))
@@ -229,7 +254,7 @@ def all_passes(p: Project) -> list[dict[str, Any]]:
     out = []
     for f in sorted(_dir(p).glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
         with contextlib.suppress(ValueError, OSError):
-            m = json.loads(f.read_text())
+            m = _settle(p, json.loads(f.read_text()))
             md = f.with_suffix(".md")
             items = action_items(md.read_text(errors="replace")) if md.is_file() else []
             ticked = set(m.get("done", []))
@@ -294,39 +319,88 @@ def start(
     }
     _save(p, meta)
 
-    def work() -> None:
+    limit = float(ctxconfig.load(p)["passes"]["timeout_s"])
+    out_tokens = int(ctxconfig.load(p)["passes"]["max_output_tokens"])
+    root = str(p.root)
+
+    def header() -> str:
+        return (
+            f"# {meta['label']}: {p.alias or p.name}\n\n"
+            f"*{time.strftime('%Y-%m-%d %H:%M', time.localtime(meta['created']))}"
+            f" · model {model or 'default'}"
+            f"{' · with the PDF' if with_pdf else ''}"
+            f"{' · version ' + str(meta['commit'])[:8] if meta['commit'] else ''}*\n\n"
+            f"> {prompt.strip()}\n\n"
+        )
+
+    def finish(status: str, **kw: Any) -> None:
+        """Record the outcome once: the deadline and a late answer must not both win."""
+        with _lock:
+            cur = json.loads(_meta_path(p, pid).read_text())
+            if cur.get("status") == "done" or (cur.get("status") != "running" and status != "done"):
+                return  # already decided; only a late answer may still turn a given-up pass into a report
+            md = kw.pop("report", None)
+            meta.update(status=status, error=kw.pop("error", None) if status == "failed" else None, **kw)
+            meta["received_chars"] = cur.get("received_chars", 0)
+            _save(p, meta, md)
+            if _running.get(root) == pid:
+                _running.pop(root, None)
+
+    def call_model() -> None:
+        """The model call, streamed when the router can: the page sees the answer arrive."""
+        from . import llm as llm_mod
         from .regions import call
 
         t0 = time.time()
+        last = [0.0]
+
+        def progress(n: int) -> None:  # characters of the answer so far, saved every few seconds
+            if time.time() - last[0] > 3:
+                last[0] = time.time()
+                with _lock, contextlib.suppress(Exception):
+                    cur = json.loads(_meta_path(p, pid).read_text())
+                    if cur.get("status") == "running":
+                        cur["received_chars"] = n
+                        _meta_path(p, pid).write_text(json.dumps(cur, indent=1))
+
+        llm_mod.progress_sink.fn = progress
         try:
-            reply = call(complete, msgs, int(ctxconfig.load(p)["passes"]["max_output_tokens"]))
+            reply = call(complete, msgs, out_tokens)
             md = reply.strip()
             k = md.find("## ")
             md = md[k:] if k > 0 else md  # anything before the first heading is chatter
-            header = (
-                f"# {meta['label']}: {p.alias or p.name}\n\n"
-                f"*{time.strftime('%Y-%m-%d %H:%M', time.localtime(meta['created']))}"
-                f" · model {model or 'default'}"
-                f"{' · with the PDF' if with_pdf else ''}"
-                f"{' · version ' + str(meta['commit'])[:8] if meta['commit'] else ''}*\n\n"
-                f"> {prompt.strip()}\n\n"
-            )
-            meta.update(status="done", seconds=round(time.time() - t0, 1))
-            _save(p, meta, header + md + "\n")
+            took = round(time.time() - t0, 1)
+            late = took > limit
+            finish("done", seconds=took, late=late, report=header() + md + "\n")
         except Exception as exc:  # noqa: BLE001 - shown on the page
             took = round(time.time() - t0, 1)
             what = f"{type(exc).__name__}: {exc}"[:500]
             if "timeout" in what.lower() or "timed out" in what.lower():
-                limit = ctxconfig.load(p)["passes"]["timeout_s"]
                 what = (
-                    f"the model did not answer within {limit} s (gave up after {took:.0f} s). "
+                    f"the model did not answer within {limit:.0f} s (gave up after {took:.0f} s). "
                     "Raise passes.timeout_s under Paper -> Context, pick a faster model, or leave out the PDF. "
                     f"({what})"
                 )
-            meta.update(status="failed", error=what, seconds=took)
-            _save(p, meta)
+            finish("failed", error=what, seconds=took)
         finally:
-            _running.pop(str(p.root), None)
+            llm_mod.progress_sink.fn = None
+
+    def work() -> None:
+        # the HTTP client's own timeout counts the wait between bytes, not the whole call, so a
+        # proxy that keeps the line open can hold it for ever: proef keeps its own deadline
+        t = threading.Thread(target=call_model, name=f"proef-pass-call-{pid}", daemon=True)
+        t.start()
+        t.join(limit + GRACE)
+        if t.is_alive():
+            finish(
+                "failed",
+                seconds=round(limit + GRACE),
+                error=(
+                    f"no complete answer within {limit:.0f} s, so the pass was given up (the call itself may still "
+                    "finish: if it does, its report appears here, marked late). Raise passes.timeout_s under "
+                    "Paper -> Context, pick a faster model, or leave out the PDF."
+                ),
+            )
 
     if wait:
         work()

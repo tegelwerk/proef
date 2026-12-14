@@ -183,3 +183,80 @@ def test_passes_get_their_own_time_limit_and_no_retries(tmp_path: Path):
     last = json.loads((p.root / ".proef/llm-log.jsonl").read_text().splitlines()[-1])
     assert last["purpose"] == "paper pass" and "timed out" in last["error"]
     assert c.get("/projects/paper/passes").json()["timeout_s"] == 900
+
+
+def test_proef_gives_up_a_hanging_call_itself_and_keeps_a_late_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A proxy that keeps the line open defeats the HTTP timeout: proef's own deadline
+    gives the pass up, frees the paper for another pass, and a late answer still lands."""
+    from tegel_proef import ctxconfig
+
+    real = ctxconfig.load
+
+    def short(p):
+        cfg = real(p)
+        cfg["passes"]["timeout_s"] = 1
+        return cfg
+
+    monkeypatch.setattr(ctxconfig, "load", short)
+    monkeypatch.setattr(pa, "GRACE", 0.2)
+    llm = PassLLM(delay=3.0)
+    c, p = _app(tmp_path, llm)
+    r = c.post("/projects/paper/passes?wait=true", json={"preset": "consistency"}).json()
+    assert r["status"] == "failed" and "no complete answer within 1 s" in r["error"]
+    assert c.get("/projects/paper/passes").json()["running"] is None  # free for another pass
+    for _ in range(40):  # the call ends after 3 s: its report still lands, marked late
+        late = c.get(f"/projects/paper/passes/{r['id']}").json()
+        if late["status"] == "done":
+            break
+        time.sleep(0.1)
+    assert late["status"] == "done" and late["late"] and late["error"] is None and "## Action items" in late["report"]
+
+
+def test_cancel_and_a_pass_cut_off_by_a_restart(tmp_path: Path):
+    llm = PassLLM(delay=2.0)
+    c, p = _app(tmp_path, llm)
+    r = c.post("/projects/paper/passes", json={"preset": "consistency"}).json()
+    out = c.post(f"/projects/paper/passes/{r['id']}/cancel").json()
+    assert out["status"] == "failed" and out["error"] == "cancelled by the author"
+    assert c.get("/projects/paper/passes").json()["running"] is None
+    # a pass file left "running" by an editor that stopped
+    f = p.root / ".proef/passes" / f"{r['id']}.json"
+    m = json.loads(f.read_text())
+    m.update(status="running", error=None)
+    f.write_text(json.dumps(m))
+    time.sleep(2.5)  # the cancelled call's own answer arrives meanwhile
+    got = c.get(f"/projects/paper/passes/{r['id']}").json()
+    assert got["status"] in ("done", "failed")
+    if got["status"] == "failed":
+        assert "interrupted" in got["error"]
+
+
+def test_the_router_streams_when_a_pass_listens():
+    from tegel_proef import llm as lm
+
+    class Chunk:
+        def __init__(self, text=None, usage=None, finish=None):
+            delta = type("D", (), {"content": text})()
+            self.choices = (
+                [type("C", (), {"delta": delta, "finish_reason": finish})()] if text is not None or finish else []
+            )
+            self.usage, self.model = usage, "served/model"
+
+    seen: dict[str, Any] = {}
+
+    class Router:
+        def completion(self, **kw):
+            seen.update(kw)
+            if kw.get("stream"):
+                return iter([Chunk("## Sum"), Chunk("mary\nok"), Chunk(finish="stop"), Chunk(usage=None)])
+            raise AssertionError("not streamed")
+
+    r = lm.RouterLLM({"model_list": [{"model_name": "best", "litellm_params": {"model": "x/y"}}]})
+    r._router = Router()
+    heard: list[int] = []
+    lm.progress_sink.fn = heard.append
+    try:
+        text = r.completer("best", timeout=5, retries=0)([{"role": "user", "content": "hi"}], max_tokens=100)
+    finally:
+        lm.progress_sink.fn = None
+    assert text == "## Summary\nok" and heard == [6, 13] and seen["stream"] is True and seen["timeout"] == 5

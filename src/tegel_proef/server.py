@@ -468,6 +468,13 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         except pa.PassError as e:
             raise HTTPException(404, str(e)) from e
 
+    @app.post("/projects/{name}/passes/{pid}/cancel", dependencies=[Depends(auth)])
+    def passes_cancel(name: str, pid: str) -> dict[str, Any]:
+        try:
+            return pa.cancel(project(name), pid)
+        except pa.PassError as e:
+            raise HTTPException(404, str(e)) from e
+
     @app.get("/projects/{name}/passes/{pid}/report.md", dependencies=[Depends(auth)])
     def passes_markdown(name: str, pid: str) -> Response:
         try:

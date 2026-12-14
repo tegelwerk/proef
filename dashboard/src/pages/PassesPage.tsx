@@ -204,7 +204,16 @@ export default function PassesPage() {
 
         <section className="pass-main">
           {!open && <div className="muted">Run a pass, or pick a report on the left.</div>}
-          {open && open.status === "running" && <Waiting pass={open} limit={view?.timeout_s || 900} />}
+          {open && open.status === "running" && (
+            <Waiting
+              pass={open}
+              limit={view?.timeout_s || 900}
+              onCancel={async () => {
+                setOpen(await api.cancelPass(name, open.id));
+                load();
+              }}
+            />
+          )}
           {open && open.status === "failed" && <div className="error">The pass failed: {open.error}</div>}
           {open && open.status === "done" && (
             <ReportView
@@ -262,6 +271,7 @@ function ReportView({
         <span className="muted small">
           {when(report.created)} · {report.model || "default model"} · {report.seconds}s
           {report.commit ? ` · version ${report.commit.slice(0, 8)}` : ""}
+          {report.late ? " · arrived after the limit" : ""}
           {report.left_out?.length ? ` · left out for length: ${report.left_out.join(", ")}` : ""}
         </span>
         <span className="spacer" />
@@ -316,7 +326,7 @@ function ReportView({
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 // How long the model has had the paper, and when the pass gives up.
-function Waiting({ pass, limit }: { pass: PassReport; limit: number }) {
+function Waiting({ pass, limit, onCancel }: { pass: PassReport; limit: number; onCancel: () => void }) {
   const [now, setNow] = useState(Date.now() / 1000);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now() / 1000), 1000);
@@ -330,9 +340,19 @@ function Waiting({ pass, limit }: { pass: PassReport; limit: number }) {
         {pass.with_pdf ? ` and a ${(pass.pdf_bytes / 1e6).toFixed(1)} MB PDF` : ""} sent to {pass.model || "the default model"}.
       </p>
       <p>
-        Waiting for the answer: <strong>{mmss(waited)}</strong> of at most {mmss(limit)}
-        {waited > limit + 30 && " (past the limit: the server will report the timeout shortly)"}. The call is logged under
-        Paper → Model calls when it ends, answered or not.
+        {pass.received_chars ? (
+          <>
+            The answer is arriving: <strong>{pass.received_chars.toLocaleString()}</strong> characters so far.
+          </>
+        ) : (
+          <>No answer yet: the model is reading the paper.</>
+        )}{" "}
+        <strong>{mmss(waited)}</strong> of at most {mmss(limit)}; proef gives up by itself 30 s after that.{" "}
+        <button onClick={onCancel}>Cancel</button>
+      </p>
+      <p className="small">
+        The call is logged under Paper → Model calls when it ends, answered or not. If it answers after the pass was given
+        up or cancelled, its report still appears here, marked late.
       </p>
     </div>
   );

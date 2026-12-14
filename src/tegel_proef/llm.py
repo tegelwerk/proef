@@ -28,8 +28,10 @@ trying the editor without a key.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,15 @@ from typing import Any
 import yaml
 
 Complete = Callable[[list[dict[str, Any]]], str]
+
+
+class _Sink(threading.local):
+    fn: Callable[[int], None] | None = None
+
+
+# a thread that wants to see a long answer arrive (a full-paper pass) sets progress_sink.fn:
+# the call then streams and reports the characters received so far
+progress_sink = _Sink()
 
 
 class Completer:
@@ -186,6 +197,9 @@ class RouterLLM:
                 extra["timeout"] = timeout
             if retries is not None:
                 extra["num_retries"] = retries
+            sink = progress_sink.fn
+            if sink is not None:
+                return _streamed(self, name, msgs, extra, sink)
             r = self.router().completion(model=name, messages=msgs, temperature=0, **extra)
             msg = r.choices[0].message
             raw = str(msg.content or "")
@@ -200,6 +214,47 @@ class RouterLLM:
             return strip_thinking(raw), {"alias": name, **_usage(r)}, exchange
 
         return Completer(complete)
+
+
+def _streamed(
+    self: RouterLLM, name: str, msgs: list[dict[str, Any]], extra: dict[str, Any], sink: Callable[[int], None]
+) -> tuple[Any, ...]:
+    """One call, streamed: the answer arrives in pieces and ``sink`` hears how much so far."""
+    stream = self.router().completion(
+        model=name, messages=msgs, temperature=0, stream=True, stream_options={"include_usage": True}, **extra
+    )
+    parts: list[str] = []
+    usage: Any = None
+    finish = None
+    served = None
+    for chunk in stream:
+        served = served or getattr(chunk, "model", None)
+        choices = getattr(chunk, "choices", None) or []
+        if choices:
+            delta = getattr(choices[0], "delta", None)
+            piece = getattr(delta, "content", None) if delta is not None else None
+            if piece:
+                parts.append(piece)
+                with contextlib.suppress(Exception):
+                    sink(sum(len(x) for x in parts))
+            finish = getattr(choices[0], "finish_reason", None) or finish
+        usage = getattr(chunk, "usage", None) or usage
+    raw = "".join(parts)
+    exchange = {
+        "sent": msgs,
+        "params": {"model": name, "temperature": 0, "stream": True, **extra},
+        "served_by": served,
+        "raw": raw,
+        "reasoning": None,
+        "finish_reason": finish,
+    }
+
+    class _R:  # what _usage reads
+        pass
+
+    r = _R()
+    r.usage = usage  # type: ignore[attr-defined]
+    return strip_thinking(raw), {"alias": name, **_usage(r)}, exchange
 
 
 def load(spec: str | None) -> MockLLM | RouterLLM:
