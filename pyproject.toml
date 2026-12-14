@@ -17,15 +17,16 @@ dependencies = [
   "pydantic>=2",
   "httpx>=0.27",       # proef up: passes the dashboard's stem requests on to stem
   "websockets>=12",    # ... and its result stream
-  # push-to-talk and the Tiled store for the edit trail come with stem
-  "stemwerk[server]>=0.0.1",
+  # push-to-talk and the Tiled store for the edit trail come with stem; stemwerk 0.1.x
+  # speaks stem's contract 0.1 (stem: docs/contract/v0.md), so stay below 0.2
+  "stemwerk[server]>=0.0.1,<0.2",
 ]
 
 [project.optional-dependencies]
 llm = ["litellm>=1.40,<1.96"]  # 1.96+ needs pydantic-settings>=2.14.1, which Tiled 0.2 forbids
 # everything for one machine: speech recognition and the model router
-mac = ["stemwerk[mlx]", "litellm>=1.40,<1.96"]  # Apple silicon (mlx-whisper); needs ffmpeg
-linux = ["stemwerk[whisper]", "litellm>=1.40,<1.96"]  # the Spark or any Linux (faster-whisper)
+mac = ["stemwerk[mlx]<0.2", "litellm>=1.40,<1.96"]  # Apple silicon (mlx-whisper); needs ffmpeg
+linux = ["stemwerk[whisper]<0.2", "litellm>=1.40,<1.96"]  # the Spark or any Linux (faster-whisper)
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.5", "mypy>=1.10", "types-PyYAML"]
 
 [project.scripts]
