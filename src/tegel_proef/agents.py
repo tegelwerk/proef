@@ -22,7 +22,7 @@ from typing import Any
 
 from .projects import Project
 
-VERSION = 1
+VERSION = 2
 BEGIN = f"<!-- proef:agents v{VERSION} begin (written by proef; edit outside these markers) -->"
 END = "<!-- proef:agents end -->"
 _BLOCK = re.compile(r"<!-- proef:agents v(\d+) begin.*?-->.*?<!-- proef:agents end -->", re.S)
@@ -35,6 +35,7 @@ This repository holds a scientific paper, edited with proef. You may be asked to
 
 ## The paper
 
+- Paper id: `{paper_id}` (the repository's first commit; it names this paper in every record, whatever the folder is called).
 - Main file: `{main}`. TeX runs in that file's folder: `latexmk -pdf {main_name}` there (or `pdflatex`, `bibtex`, `pdflatex`, `pdflatex`).
 - The author's house style: `proef-style.md`{style_note}. Write in the author's voice; do not add your own style.
 - Leave `.proef/` and `.build/` alone: they belong to the editor and never go into git.
@@ -48,6 +49,17 @@ This repository holds a scientific paper, edited with proef. You may be asked to
 ## 2. Leave a review folder
 
 Everything about the session goes in `reviews/<id>/`, where `<id>` is the branch name without `review/` (for example `reviews/2026-12-14-consistency/`):
+
+**`meta.json`**, written first and completed at the end:
+
+```json
+{{"paper_id": "{paper_id}", "review": "<id>", "branch": "review/<id>",
+  "base_commit": "<full hash of the main commit you started from>",
+  "agent": "<model and tool>", "author": "<the author's name, as they gave it>",
+  "started": "<ISO 8601 time>", "ended": "<ISO 8601 time>", "compiled": "<command, or: not compiled>"}}
+```
+
+`base_commit` is what every `file:line` and every `paper` receipt refers to, unless a receipt names its own commit.
 
 **`review.md`**, in exactly these sections:
 
@@ -114,7 +126,7 @@ Author-Decision: agreed in session | proposed only
 ```
 
 - `Author-Decision: agreed in session` only when the transcript shows the author agreed to that change; otherwise `proposed only`.
-- Commit the review folder (`reviews/<id>/`) in its own commits, as it grows.
+- Commit the review folder (`reviews/<id>/`) in its own commits, as it grows, apart from the commits that change the paper.
 - Before pushing, compile if you can. Say in `review.md` whether the paper compiled, and with which command.
 
 ## 4. What not to do
@@ -136,6 +148,7 @@ def render(p: Project) -> str:
 
     has_style = (p.root / "proef-style.md").is_file()
     return RULES.format(
+        paper_id=p.paper_id or "(not yet: the repository has no commits)",
         main=p.main,
         main_name=Path(p.main).name,
         style_note="" if has_style else " (when it exists)",

@@ -30,9 +30,11 @@ def test_rules_are_written_committed_and_kept_current(tmp_path: Path):
     assert r["present"] and r["current"] and r["changed"] == ["AGENTS.md", "CLAUDE.md"] and r["commit"]
     text = (root / "AGENTS.md").read_text()
     for must in ("review/<YYYY-MM-DD>-<topic>", "Never commit to `main`", "transcript.md", "receipts.jsonl",
-                 "Proef-Finding: F1", "Main file: `main.tex`", "main.tex:142"):  # fmt: skip
+                 "Proef-Finding: F1", "Main file: `main.tex`", "main.tex:142", "meta.json", "base_commit"):  # fmt: skip
         assert must in text, must
     assert "AGENTS.md" in (root / "CLAUDE.md").read_text()
+    pid = ProjectStore(tmp_path / "projects").get("paper").paper_id
+    assert pid and f"Paper id: `{pid}`" in text
     log = subprocess.run(
         ["git", "log", "-1", "--name-only", "--format=%s"], cwd=root, capture_output=True, text=True
     ).stdout
@@ -49,7 +51,7 @@ def test_the_authors_own_text_and_claude_md_are_kept(tmp_path: Path):
     r = c.post("/projects/paper/agents").json()
     assert r["changed"] == ["AGENTS.md"]
     text = (root / "AGENTS.md").read_text()
-    assert text.startswith("# My notes\n\nUse British spelling.") and "proef:agents v1 begin" in text
+    assert text.startswith("# My notes\n\nUse British spelling.") and "proef:agents v2 begin" in text
     assert (root / "CLAUDE.md").read_text() == "my own claude rules\n"
     # the main file changes: the rules follow, the author's text stays
     p = ProjectStore(tmp_path / "projects").get("paper")
@@ -58,5 +60,5 @@ def test_the_authors_own_text_and_claude_md_are_kept(tmp_path: Path):
     assert c.get("/projects/paper/agents").json()["current"] is False
     c.post("/projects/paper/agents")
     text = (root / "AGENTS.md").read_text()
-    assert "Main file: `paper/main.tex`" in text and text.count("proef:agents v1 begin") == 1
+    assert "Main file: `paper/main.tex`" in text and text.count("proef:agents v2 begin") == 1
     assert text.startswith("# My notes") and p.main == "paper/main.tex"

@@ -163,7 +163,7 @@ def trailers(p: Project, recs: list[dict[str, Any]]) -> list[tuple[str, str]]:
     shown = recs[:MAX_TRAILER_RECORDS]
     out += [("Proef-Proposal", r["id"]) for r in shown]
     out += [("Stem-Utterance", u) for u in dict.fromkeys(u for r in shown for u in r.get("utterances") or [])]
-    out += [("Proef-Trail", uri) for r in shown if (uri := trail.record_uri(p.name, "proposals", r["id"]))]
+    out += [("Proef-Trail", uri) for r in shown if (uri := trail.record_uri(p.root, "proposals", r["id"]))]
     if len(recs) > len(shown):
         out.append(("Proef-More-Proposals", str(len(recs) - len(shown))))
     return out

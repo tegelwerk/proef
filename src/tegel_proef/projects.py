@@ -103,6 +103,13 @@ class Project:
         return str(self.meta.get("main", "main.tex"))
 
     @property
+    def paper_id(self) -> str | None:
+        """The repository's first commit: the paper's identity across clones (ids.py)."""
+        from .ids import paper_id
+
+        return paper_id(self.root)
+
+    @property
     def alias(self) -> str:
         """A short name for the header ("JAC geometry"); empty when none is set."""
         return str(self.meta.get("alias", "") or "")

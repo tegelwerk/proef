@@ -8,6 +8,7 @@ bare repository on disk in place of GitHub.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import socket
@@ -22,6 +23,7 @@ from fastapi.testclient import TestClient
 from test_rollback import EditLLM, remark
 
 from tegel_proef import projects, trail
+from tegel_proef.ids import paper_key
 from tegel_proef.projects import ProjectStore
 from tegel_proef.server import Settings, create_app
 
@@ -135,8 +137,10 @@ def test_remarks_proposals_and_decisions_go_to_tiled(tmp_path: Path, tiled_serve
 
         from tiled.client import from_uri
 
-        node = from_uri(uri, api_key=key)["proef"]["projects"]["paper"]
-        assert node.metadata["proef"]["name"] == "paper"
+        pk = paper_key(p.root)
+        assert pk == f"p-{p.paper_id[:16]}"  # the first commit names the paper, not the folder
+        node = from_uri(uri, api_key=key)["proef"]["projects"][pk]
+        assert node.metadata["proef"]["name"] == "paper" and node.metadata["proef"]["paper_id"] == p.paper_id
         props = node["proposals"]
         assert props[kept["id"]].metadata["proef"]["status"] == "accepted"
         assert props[kept["id"]].metadata["proef"]["commit"] == kept["commit"]
@@ -146,7 +150,7 @@ def test_remarks_proposals_and_decisions_go_to_tiled(tmp_path: Path, tiled_serve
         assert anns["urn_stem_u1_0"].metadata["proef"]["stem:utterance"]["session"] == "s1"
         # the commit points at the proposal's record
         body = _git(p.root, "log", "--format=%B", "-1", kept["commit"])
-        assert f"Proef-Trail: {uri}/api/v1/metadata/proef/projects/paper/proposals/{kept['id']}" in body
+        assert f"Proef-Trail: {uri}/api/v1/metadata/proef/projects/{pk}/proposals/{kept['id']}" in body
         assert c.get("/config").json()["trail"]["connected"] is True
     finally:
         trail.configure(None)
@@ -163,7 +167,7 @@ def test_model_calls_go_to_tiled_with_the_whole_exchange(tmp_path: Path, tiled_s
         assert t is not None and t.flush(60) and t.error is None
         from tiled.client import from_uri
 
-        llm = from_uri(uri, api_key=key)["proef"]["projects"]["calls"]["llm"]
+        llm = from_uri(uri, api_key=key)["proef"]["projects"][paper_key(p.root)]["llm"]
         assert len(llm) >= 1
         call = next(iter(llm.values()))
         assert call.metadata["proef"]["purpose"]
@@ -187,7 +191,7 @@ def test_work_done_without_tiled_is_synced_at_start(tmp_path: Path, tiled_server
         assert t is not None and t.flush(60) and t.error is None
         from tiled.client import from_uri
 
-        node = from_uri(uri, api_key=key)["proef"]["projects"]["offline"]
+        node = from_uri(uri, api_key=key)["proef"]["projects"][paper_key(p.root)]
         assert node["proposals"][rec["id"]].metadata["proef"]["status"] == "accepted"
         assert "urn_stem_u3_0" in node["annotations"]
     finally:
@@ -318,3 +322,16 @@ def test_https_and_ssh_addresses_pass(tmp_path: Path):
     for url in ("https://github.com/tegelwerk/proef.git", "git@github.com:tegelwerk/proef.git", "ssh://git@x/y"):
         projects.check_url(url)
     assert projects._shown("https://user:tok@github.com/a/b.git") == "https://github.com/a/b.git"
+
+
+def test_the_paper_keeps_its_id_when_cloned_or_renamed(tmp_path: Path, github: Path):
+    """Two clones of one paper, under different folder names, share one id."""
+    c = _app(tmp_path)
+    c.post("/projects/clone", json={"url": str(github), "name": "here"})
+    c.post("/projects/clone", json={"url": str(github), "name": "there"})
+    store = ProjectStore(tmp_path / "projects")
+    a, b = store.get("here"), store.get("there")
+    assert a.paper_id and a.paper_id == b.paper_id == _git(github, "rev-list", "--max-parents=0", "HEAD").strip()
+    assert paper_key(a.root) == paper_key(b.root)
+    # stored, so it stays even if the history is later rewritten
+    assert json.loads((a.root / ".proef/project.json").read_text())["paper_id"] == a.paper_id

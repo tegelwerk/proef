@@ -6,8 +6,10 @@ sessions, audio and transcripts to:
 
     <root>/                          container, spec "proef-root"
       projects/
-        <project>/                   container, spec "proef-project"; metadata["proef"]:
-                                     name, main file, git remote
+        <paper>/                     container, spec "proef-project", keyed p-<first 16 hex
+                                     of the repository's first commit> (ids.py), so
+                                     clones and renamed folders meet; metadata["proef"]:
+                                     name, paper_id, main file, git remote
           annotations/<key>          one spoken or typed remark as stem sent it
           proposals/<id>             one proposal; its metadata is updated as it is
                                      accepted, rejected or undone, and holds the commit
@@ -38,6 +40,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from .ids import paper_id, paper_key
 
 ROOT_SPEC = "proef-root"
 PROJECT_SPEC = "proef-project"
@@ -100,11 +104,11 @@ class Trail:
         self._idle.clear()
         self._q.put(("sync", Path(project)))
 
-    def project_uri(self, name: str) -> str:
-        return f"{self.uri}/api/v1/metadata/{self.root_key}/projects/{key_of(name)}"
+    def project_uri(self, root: Path) -> str:
+        return f"{self.uri}/api/v1/metadata/{self.root_key}/projects/{key_of(paper_key(Path(root)))}"
 
-    def record_uri(self, name: str, kind: str, rid: str) -> str:
-        return f"{self.project_uri(name)}/{kind}/{key_of(rid)}"
+    def record_uri(self, root: Path, kind: str, rid: str) -> str:
+        return f"{self.project_uri(root)}/{kind}/{key_of(rid)}"
 
     def status(self) -> dict[str, Any]:
         return {
@@ -194,7 +198,7 @@ class Trail:
             return self._nodes[k]
         projects = self._connect()
         meta = {"proef": _plain(_project_meta(root))}
-        key = key_of(root.name)
+        key = key_of(paper_key(root))
         if key in projects:
             node = projects[key]
             if _plain(node.metadata.get("proef")) != meta["proef"]:
@@ -261,7 +265,7 @@ class Trail:
 def _project_meta(root: Path) -> dict[str, Any]:
     import subprocess
 
-    meta: dict[str, Any] = {"name": root.name}
+    meta: dict[str, Any] = {"name": root.name, "paper_id": paper_id(root)}
     pj = root / ".proef" / "project.json"
     with contextlib.suppress(Exception):
         meta["main"] = json.loads(pj.read_text()).get("main", "main.tex")
@@ -338,8 +342,8 @@ def sync_project(root: Path) -> None:
             _trail.sync(root)
 
 
-def record_uri(name: str, kind: str, rid: str) -> str | None:
-    return _trail.record_uri(name, kind, rid) if _trail is not None else None
+def record_uri(root: Path, kind: str, rid: str) -> str | None:
+    return _trail.record_uri(root, kind, rid) if _trail is not None else None
 
 
 def status() -> dict[str, Any] | None:
