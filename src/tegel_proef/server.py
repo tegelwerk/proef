@@ -75,6 +75,7 @@ class LeaveChange(BaseModel):
 
 class FinishReview(BaseModel):
     statement: str  # the author's own closing words; they go into the record
+    leave_open: bool = False  # finish although changes are undecided: the author's explicit choice
 
 
 class PassItem(BaseModel):
@@ -863,7 +864,37 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
 
     @app.post("/projects/{name}/reviews/{rid}/finish", dependencies=[Depends(auth)])
     def reviews_finish(name: str, rid: str, body: FinishReview) -> dict[str, Any]:
-        return review_call(rv.finish, project(name), rid, body.statement)
+        p = project(name)
+        out = review_call(rv.finish, p, rid, body.statement, body.leave_open)
+        refresh_summaries(p)
+        return out
+
+    @app.post("/projects/{name}/reviews/{rid}/take-remaining", dependencies=[Depends(auth)])
+    def reviews_take_remaining(name: str, rid: str, confirm_numbers: bool = False) -> dict[str, Any]:
+        """Take every open change in branch order, stopping at the first that does not
+        apply or changes numbers not yet confirmed."""
+        p = project(name)
+        out = review_call(rv.take_remaining, p, rid, confirm_numbers)
+        refresh_summaries(p)
+        return out
+
+    @app.post("/projects/{name}/reviews/{rid}/reopen", dependencies=[Depends(auth)])
+    def reviews_reopen(name: str, rid: str) -> dict[str, Any]:
+        return review_call(rv.reopen, project(name), rid)
+
+    @app.post("/projects/{name}/reviews/{rid}/follow-up", dependencies=[Depends(auth)])
+    def reviews_follow_up(name: str, rid: str) -> dict[str, Any]:
+        """A new review branch that offers only the changes not taken."""
+        return review_call(rv.follow_up, project(name), rid)
+
+    @app.get("/projects/{name}/reviews/{rid}/changes/{sha}/image", dependencies=[Depends(auth)])
+    def reviews_image(name: str, rid: str, sha: str, path: str, side: str = "after") -> Response:
+        """An image a review change touches, before or after the change."""
+        try:
+            data, kind = rv.blob(project(name), rid, sha, path, "before" if side == "before" else "after")
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+        return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/projects/{name}/numbers", dependencies=[Depends(auth)])
     def numbers_compare(name: str, old: str = "HEAD", new: str | None = None) -> dict[str, Any]:

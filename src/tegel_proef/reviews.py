@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -152,6 +153,64 @@ def check_receipt(p: Project, r: dict[str, Any], base: str | None) -> dict[str, 
     return {**out, "status": "unknown kind", "note": str(kind)}
 
 
+IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
+
+
+def _file_changes(p: Project, sha: str, own: str) -> list[dict[str, Any]]:
+    """The files a commit changes, with how: added, modified, deleted; binary or text;
+    an image shows as before and after pictures."""
+    status = {}
+    for ln in _out(p, "diff-tree", "--no-commit-id", "-r", "--name-status", sha).splitlines():
+        parts = ln.split("\t")
+        if len(parts) >= 2:
+            status[parts[-1]] = {"A": "added", "D": "deleted"}.get(parts[0][:1], "modified")
+    counts = {}
+    for ln in _out(p, "diff-tree", "--no-commit-id", "-r", "--numstat", sha).splitlines():
+        parts = ln.split("\t")
+        if len(parts) == 3:
+            counts[parts[2]] = (parts[0], parts[1])
+    out = []
+    for path, how in status.items():
+        if path.startswith(own):
+            continue
+        add, rem = counts.get(path, ("0", "0"))
+        binary = add == "-"
+        out.append(
+            {
+                "path": path,
+                "change": how,
+                "binary": binary,
+                "image": path.lower().endswith(IMAGES),
+                "lines": None if binary else {"added": int(add or 0), "removed": int(rem or 0)},
+            }
+        )
+    return out
+
+
+def _relate(commits: list[dict[str, Any]]) -> None:
+    """Tell apart changes that look alike: each change that touches a file an earlier
+    change on the branch touched builds on that one (it is not a repeat of it), and
+    changes under one finding are numbered within it."""
+    last: dict[str, str] = {}
+    per_finding: dict[str, list[dict[str, Any]]] = {}
+    for c in commits:
+        if c["kind"] != "paper":
+            continue
+        via: dict[str, list[str]] = {}
+        for f in c["changes"]:
+            if f["path"] in last:
+                via.setdefault(last[f["path"]], []).append(f["path"])
+        # the earlier change each file was last touched by, and through which files
+        c["builds_on"] = [{"sha": sha, "files": files} for sha, files in via.items()]
+        for f in c["changes"]:
+            last[f["path"]] = c["sha"]
+        if c["finding"]:
+            per_finding.setdefault(c["finding"], []).append(c)
+    for group in per_finding.values():
+        for i, c in enumerate(group, 1):
+            c["finding_part"] = {"n": i, "of": len(group)} if len(group) > 1 else None
+
+
 def _commits(p: Project, ref: str, base: str, rid: str) -> list[dict[str, Any]]:
     out = []
     for sha in _out(p, "rev-list", "--reverse", "--no-merges", f"{base}..{ref}").split():
@@ -185,8 +244,12 @@ def _commits(p: Project, ref: str, base: str, rid: str) -> list[dict[str, Any]]:
                 # the number guard: numbers this change adds or removes in the paper's
                 # source, and data or code files it changes besides
                 "numbers": nb.of_diff(full) if kind == "paper" else None,
+                "changes": _file_changes(p, sha, own) if kind == "paper" else [],
+                "builds_on": [],
+                "finding_part": None,
             }
         )
+    _relate(out)
     return out
 
 
@@ -207,7 +270,8 @@ def listing(p: Project) -> list[dict[str, Any]]:
         meta = _loads(_show(p, ref, f"reviews/{rid}/meta.json"), {})
         st = _state(p, rid)
         base = _out(p, "merge-base", "HEAD", ref).strip()
-        n = len([c for c in _commits(p, ref, base, rid) if c["kind"] == "paper"]) if base else 0
+        shas = [c["sha"] for c in _commits(p, ref, base, rid) if c["kind"] == "paper"] if base else []
+        n = len(shas)
         out.append(
             {
                 "id": rid,
@@ -215,7 +279,8 @@ def listing(p: Project) -> list[dict[str, Any]]:
                 "agent": meta.get("agent"),
                 "started": meta.get("started"),
                 "changes": n,
-                "decided": len(st["decisions"]),
+                "decided": len([s for s in shas if s in st["decisions"]]),
+                "open": len([s for s in shas if s not in st["decisions"]]),
                 "finished": st.get("finished"),
             }
         )
@@ -244,6 +309,8 @@ def get(p: Project, rid: str) -> dict[str, Any]:
     commits = _commits(p, ref, _out(p, "merge-base", "HEAD", ref).strip() or base, rid)
     for c in commits:
         c["decision"] = st["decisions"].get(c["sha"])
+    paper = [c for c in commits if c["kind"] == "paper"]
+    open_ = [{"sha": c["sha"], "subject": c["subject"], "finding": c["finding"]} for c in paper if not c["decision"]]
     problems = []
     if meta.get("paper_id") and p.paper_id and meta["paper_id"] != p.paper_id:
         problems.append(f"meta.json names paper {meta['paper_id'][:12]}, this is {p.paper_id[:12]}")
@@ -264,10 +331,68 @@ def get(p: Project, rid: str) -> dict[str, Any]:
         "commits": commits,
         "problems": problems,
         "finished": st.get("finished"),
+        "finishes": st.get("finishes", []),
+        "open": open_,
+        "counts": {
+            "changes": len(paper),
+            "open": len(open_),
+            "taken": sum(1 for c in paper if (c["decision"] or {}).get("decision") == "taken"),
+            "left": sum(1 for c in paper if (c["decision"] or {}).get("decision") == "left"),
+        },
+        "followups": [x for x in _refs(p) if x.startswith(f"{rid}-rest")],
+        # files the branch changed whose content on main is not what the branch ends with
+        "branch_vs_main": branch_vs_main(p, ref, paper),
         # the whole paper's numbers: on the branch against where it started, and what
         # the paper now holds against the branch (after taking changes, should match)
         "numbers": number_ledger(p, base, ref) if base else None,
     }
+
+
+def _blob(p: Project, ref: str, path: str) -> str | None:
+    r = _git(p.root, "rev-parse", "-q", "--verify", f"{ref}:{path}")
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def branch_vs_main(p: Project, ref: str, paper: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """For each file the review's changes touch: whether main (HEAD) now holds what the
+    branch ends with, and if not, which changes on that file were not taken."""
+    out = []
+    files: dict[str, list[dict[str, Any]]] = {}
+    for c in paper:
+        for f in c.get("changes", []):
+            files.setdefault(f["path"], []).append(c)
+    for path, cs in files.items():
+        if _blob(p, ref, path) == _blob(p, "HEAD", path):
+            continue
+        out.append(
+            {
+                "path": path,
+                "not_taken": [
+                    {"sha": c["sha"], "subject": c["subject"], "decision": (c.get("decision") or {}).get("decision")}
+                    for c in cs
+                    if (c.get("decision") or {}).get("decision") != "taken"
+                ],
+            }
+        )
+    return out
+
+
+def blob(p: Project, rid: str, sha: str, path: str, side: str) -> tuple[bytes, str]:
+    """A file of one review change, before or after it (for image thumbnails)."""
+    ref = _ref(p, rid)
+    base = _out(p, "merge-base", "HEAD", ref).strip()
+    c = next((c for c in _commits(p, ref, base, rid) if c["sha"] == sha), None)
+    if c is None or not any(f["path"] == path for f in c["changes"]):
+        raise ProjectError("not a file of this change")
+    if not path.lower().endswith(IMAGES):
+        raise ProjectError("only images are shown")
+    at = f"{sha}^" if side == "before" else sha
+    r = subprocess.run(["git", "cat-file", "blob", f"{at}:{path}"], cwd=p.root, capture_output=True, timeout=30)
+    if r.returncode != 0:
+        raise ProjectError(f"{path} does not exist {side} this change")
+    ext = path.lower().rsplit(".", 1)[-1]
+    kind = {"svg": "image/svg+xml", "jpg": "image/jpeg"}.get(ext, f"image/{ext}")
+    return r.stdout, kind
 
 
 def tex_at(p: Project, ref: str | None) -> dict[str, str]:
@@ -371,13 +496,25 @@ def undecide(p: Project, rid: str, sha: str) -> dict[str, Any]:
     return get(p, rid)
 
 
-def finish(p: Project, rid: str, statement: str) -> dict[str, Any]:
-    """Bring the review folder into the paper with the decisions, as one commit."""
+class OpenChanges(ProjectError):
+    """Finishing would leave changes undecided, and the author did not choose that."""
+
+
+def finish(p: Project, rid: str, statement: str, leave_open: bool = False) -> dict[str, Any]:
+    """Bring the review folder into the paper with the decisions, as one commit. While
+    any change is undecided this is refused, unless the author chose ``leave_open``:
+    then those changes are recorded as left open at finish, by the author."""
     r = get(p, rid)
     if r["finished"]:
         raise ProjectError("this review is finished")
     if not statement.strip():
         raise ProjectError("write a closing statement in your own words: it goes into the record")
+    if r["open"] and not leave_open:
+        names = "; ".join(f"{o['sha'][:8]} {o['subject']}" for o in r["open"][:10])
+        raise OpenChanges(
+            f"{len(r['open'])} of {r['counts']['changes']} changes are still open: {names}. "
+            "Take or leave them, or finish with them open on purpose."
+        )
     st = _state(p, rid)
     p.commit("Save point before finishing a review")
     folder = f"reviews/{rid}"
@@ -403,9 +540,13 @@ def finish(p: Project, rid: str, statement: str) -> dict[str, Any]:
                 "landed_as": (st["decisions"].get(c["sha"]) or {}).get("landed_as"),
                 "why": (st["decisions"].get(c["sha"]) or {}).get("why"),
                 "numbers_confirmed": (st["decisions"].get(c["sha"]) or {}).get("numbers_confirmed"),
+                # only ever "not decided" when the author chose to finish with it open
+                **({"left_open_at_finish": True} if c["sha"] not in st["decisions"] else {}),
             }
             for c in paper_commits
         ],
+        "branch_vs_main": r["branch_vs_main"],
+        "reopened": len(st.get("finishes", [])),
         "receipts": [
             {
                 "id": x.get("id"),
@@ -420,10 +561,19 @@ def finish(p: Project, rid: str, statement: str) -> dict[str, Any]:
     d.mkdir(parents=True, exist_ok=True)
     (d / "decisions.json").write_text(json.dumps(decisions, indent=1) + "\n")
     taken = sum(1 for c in decisions["changes"] if c["decision"] == "taken")
+    left_open = [c for c in decisions["changes"] if c["decision"] == "not decided"]
     _git(p.root, "add", "--", folder)
+    again = " (reopened)" if st.get("finishes") else ""
     msg = (
-        f"Review {rid}: took {taken} of {len(paper_commits)} changes\n\n{statement.strip()}\n\n"
-        f"Review: {rid}\nReview-Branch-Head: {r['head']}\nDecided-By: {_who(p)}"
+        f"Review {rid}: took {taken} of {len(paper_commits)} changes{again}\n\n{statement.strip()}\n\n"
+        + (
+            "Finished with these open, on purpose:\n"
+            + "\n".join(f"  {c['commit'][:8]} {c['subject']}" for c in left_open)
+            + "\n\n"
+            if left_open
+            else ""
+        )
+        + f"Review: {rid}\nReview-Branch-Head: {r['head']}\nDecided-By: {_who(p)}"
     )
     c = _git(p.root, "commit", "-q", "-m", msg)
     if c.returncode != 0:
@@ -432,3 +582,110 @@ def finish(p: Project, rid: str, statement: str) -> dict[str, Any]:
     _save_state(p, rid, st)
     _record(p, rid)
     return get(p, rid)
+
+
+def take_remaining(p: Project, rid: str, confirm_numbers: bool = False) -> dict[str, Any]:
+    """Take every open change in branch order, for an author who agrees with the whole
+    branch. Stops at the first change that no longer applies, or that changes numbers
+    not yet confirmed, and says which; what was taken before it stays taken."""
+    r = get(p, rid)
+    if r["finished"]:
+        raise ProjectError("this review is finished")
+    taken: list[str] = []
+    stopped = None
+    for o in r["open"]:
+        try:
+            accept(p, rid, o["sha"], confirm_numbers)
+            taken.append(o["sha"])
+        except NumbersUnconfirmed as e:
+            stopped = {"sha": o["sha"], "subject": o["subject"], "why": "numbers", "message": str(e)}
+            break
+        except Conflict as e:
+            stopped = {"sha": o["sha"], "subject": o["subject"], "why": "conflict", "message": str(e)}
+            break
+        except ProjectError as e:
+            stopped = {"sha": o["sha"], "subject": o["subject"], "why": "error", "message": str(e)}
+            break
+    out = get(p, rid)
+    out["took_now"] = taken
+    out["stopped"] = stopped
+    return out
+
+
+def reopen(p: Project, rid: str) -> dict[str, Any]:
+    """Open a finished review again, to decide the changes left open (or change a
+    "left"). Its earlier finish stays in the paper's history; finishing again writes
+    the record anew."""
+    _ref(p, rid)
+    st = _state(p, rid)
+    if not st.get("finished"):
+        raise ProjectError("this review is not finished")
+    st.setdefault("finishes", []).append(st["finished"])
+    st["finished"] = None
+    _save_state(p, rid, st)
+    _record(p, rid)
+    return get(p, rid)
+
+
+def follow_up(p: Project, rid: str) -> dict[str, Any]:
+    """A new review branch, from the paper as it is now, that offers only the changes
+    of this review that were not taken (left, or not decided), in their order."""
+    r = get(p, rid)
+    rest = [c for c in r["commits"] if c["kind"] == "paper" and (c["decision"] or {}).get("decision") != "taken"]
+    if not rest:
+        raise ProjectError("every change of this review was taken")
+    n = 1
+    while f"{rid}-rest{n}" in _refs(p):
+        n += 1
+    new = f"{rid}-rest{n}"
+    head = _out(p, "rev-parse", "HEAD").strip()
+    wt = p.root / META / "worktrees" / new
+    if wt.exists():
+        _git(p.root, "worktree", "remove", "--force", str(wt))
+    r0 = _git(p.root, "worktree", "add", "-q", "-b", f"{PREFIX}{new}", str(wt), head)
+    if r0.returncode != 0:
+        raise ProjectError(r0.stderr.strip() or "could not start the follow-up branch")
+    skipped: list[dict[str, Any]] = []
+    try:
+        folder = wt / "reviews" / new
+        folder.mkdir(parents=True, exist_ok=True)
+        meta = {
+            **{k: v for k, v in r["meta"].items() if k in ("paper_id", "agent", "author", "main_file")},
+            "review": new,
+            "branch": f"{PREFIX}{new}",
+            "base_commit": head,
+            "follows": rid,
+            "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        }
+        (folder / "meta.json").write_text(json.dumps(meta, indent=1) + "\n")
+        items = "\n".join(f"- [ ] `general` **{c['subject']}** ({c['sha'][:8]} on {PREFIX}{rid})" for c in rest)
+        (folder / "review.md").write_text(
+            f"## Summary\nThe changes of review {rid} that were not taken, offered again.\n\n"
+            f"## Action items\n{items}\n\n## Feedback\nSee review {rid}.\n"
+        )
+        (folder / "findings.json").write_text(json.dumps(r["findings"], indent=1) + "\n")
+        (folder / "receipts.jsonl").write_text(
+            "".join(json.dumps({k: v for k, v in x.items() if k != "check"}) + "\n" for x in r["receipts"])
+        )
+        (folder / "transcript.md").write_text(f"Follow-up of review {rid}, made by proef; no session.\n")
+        _git(wt, "add", "--", f"reviews/{new}")
+        _git(wt, "commit", "-q", "-m", f"Review folder: follow-up of {rid}")
+        for c in rest:
+            paths = [f["path"] for f in c["changes"]]
+            diff = _out(p, "diff", "--binary", f"{c['sha']}^", c["sha"], "--", *paths)
+            a = _git(wt, "apply", "--3way", "--index", "-", input_text=diff)
+            if a.returncode != 0:
+                _git(wt, "reset", "-q", "--hard", "HEAD")
+                skipped.append({"sha": c["sha"], "subject": c["subject"], "why": a.stderr.strip()[:300]})
+                continue
+            msg = (
+                c["message"].rstrip()
+                + ("\n" if c["trailers"] else "\n\n")
+                + f"Review-Commit: {c['sha']}\nFollows-Review: {rid}"
+            )
+            _git(wt, "commit", "-q", "--author", c["author"], "-m", msg)
+    finally:
+        _git(p.root, "worktree", "remove", "--force", str(wt))
+    out = get(p, new)
+    out["skipped"] = skipped
+    return out

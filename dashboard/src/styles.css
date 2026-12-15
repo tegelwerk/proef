@@ -91,8 +91,8 @@ code { font-size: 12px; }
 .where { margin: 4px 0; font-size: 13px; }
 .note { margin: 6px 0; font-size: 14px; }
 .actions { display: flex; gap: 8px; margin-top: 6px; }
-.actions button, .review-bar button { padding: 4px 12px; border: 1px solid var(--rule); border-radius: 6px; background: white; cursor: pointer; }
-.actions button.primary, .review-bar button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+.actions button, .review-bar button, .changes-head button, .finish > button { padding: 4px 12px; border: 1px solid var(--rule); border-radius: 6px; background: white; cursor: pointer; }
+.actions button.primary, .review-bar button.primary, .changes-head button.primary, .finish > button.primary { background: var(--accent); color: white; border-color: var(--accent); }
 .diff { background: #f8fafc; border: 1px solid #eef2f6; border-radius: 6px; padding: 8px; font-size: 12px; overflow: auto; white-space: pre-wrap; }
 .diff-add { background: #ecfdf3; display: block; } .diff-del { background: #fef3f2; display: block; }
 /* the words that changed inside a removed or added line */
@@ -303,3 +303,26 @@ table.rules select { padding: 2px 4px; border: 1px solid var(--rule); border-rad
 .ledger { border: 1px solid rgba(127, 127, 127, 0.35); border-radius: 6px; padding: 6px 12px; margin: 8px 0 14px; }
 .ledger.clean { border-color: #1b7f3a; }
 .ledger h3 { margin: 4px 0; }
+
+/* incoming reviews: open changes stand out, finishing asks */
+.badge.open { background: #c77d00; color: #fff; font-weight: 600; margin-left: 4px; }
+.open-count { color: #a35f00; font-weight: 700; }
+.changes-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: sticky; top: 0; z-index: 2;
+  background: var(--paper-bg, Canvas); padding: 4px 0; }
+.changes-head h3 { margin: 6px 8px 6px 0; }
+.change.undecided { border-left: 4px solid #c77d00; padding-left: 8px; }
+.builds-on { margin: 2px 0 4px; }
+.files .file-row { margin: 2px 0; }
+.thumbs { display: flex; gap: 12px; margin: 4px 0 6px; }
+.thumbs figure { margin: 0; text-align: center; }
+.thumbs img { max-height: 180px; max-width: 320px; border: 1px solid rgba(127, 127, 127, 0.4); background: #fff; }
+.thumbs figcaption { font-size: 0.8em; opacity: 0.75; }
+.finish-check { border: 2px solid #c77d00; border-radius: 6px; padding: 8px 12px; margin-top: 8px; }
+.finish-check ul, .review-result ul { margin: 4px 0 6px 18px; padding: 0; }
+.finish-check .actions, .review-result .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.review-result { border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 6px; padding: 8px 12px; margin: 8px 0 12px; }
+.review-result.partial { border-color: #c77d00; }
+.review-result.complete { border-color: #1b7f3a; }
+.warn { color: #a35f00; margin: 4px 0; }
+button.link.danger { color: #b3261e; }
+.actions button.link, .review-bar button.link { border: none; background: none; padding: 0 4px; }

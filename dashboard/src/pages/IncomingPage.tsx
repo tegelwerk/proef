@@ -1,7 +1,7 @@
 import { Paper } from "@blueskyproject/finch";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, type LedgerEntry, type NumberLedger, type Receipt, type ReviewChange, type ReviewRow, type ReviewView } from "../api";
+import { api, type FileChange, type LedgerEntry, type NumberLedger, type Receipt, type ReviewChange, type ReviewRow, type ReviewView } from "../api";
 import NumberGuard, { needsNumbers } from "../components/NumberGuard";
 import Diff from "../components/Diff";
 import { inline, md } from "../lib/markdown";
@@ -93,6 +93,7 @@ export default function IncomingPage() {
                 <div><strong>{r.id}</strong></div>
                 <div className="muted small">
                   {r.agent || "unknown session"} · {r.finished ? "finished" : `${r.decided}/${r.changes} decided`}
+                  {r.open > 0 && <span className="badge open">{r.open} open</span>}
                 </div>
               </li>
             ))}
@@ -112,7 +113,24 @@ export default function IncomingPage() {
               onTake={(c, ok) => act(c.sha, () => api.takeChange(name, open.id, c.sha, ok), true)}
               onLeave={(c) => act(c.sha, () => api.leaveChange(name, open.id, c.sha, why[c.sha] || ""))}
               onUndecide={(c) => act(c.sha, () => api.undecideChange(name, open.id, c.sha))}
-              onFinish={() => act("finish", () => api.finishReview(name, open.id, statement), true)}
+              onFinish={(leaveOpen) => act("finish", () => api.finishReview(name, open.id, statement, leaveOpen), true)}
+              onTakeAll={() => act("take-all", () => api.takeRemaining(name, open.id), true)}
+              onLeaveAll={() =>
+                act("leave-all", async () => {
+                  let v = open;
+                  for (const o of open.open) v = await api.leaveChange(name, open.id, o.sha, why[o.sha] || "left at finish");
+                  return v;
+                })
+              }
+              onReopen={() => act("reopen", () => api.reopenReview(name, open.id))}
+              onFollowUp={() =>
+                act("follow-up", async () => {
+                  const v = await api.followUp(name, open.id);
+                  await load();
+                  return v;
+                })
+              }
+              onOpenReview={(id) => api.review(name, id).then(setOpen, (e: Error) => setErr(e.message))}
               onGo={async (file, line) => {
                 await ed.jumpTo(file, line);
                 nav("/write");
@@ -126,7 +144,8 @@ export default function IncomingPage() {
 }
 
 function ReviewDetail({
-  r, busy, why, setWhy, statement, setStatement, onTake, onLeave, onUndecide, onFinish, onGo,
+  r, busy, why, setWhy, statement, setStatement, onTake, onLeave, onUndecide, onFinish, onTakeAll, onLeaveAll, onReopen,
+  onFollowUp, onOpenReview, onGo,
 }: {
   r: ReviewView;
   busy: string | null;
@@ -137,13 +156,30 @@ function ReviewDetail({
   onTake: (c: ReviewChange, numbersChecked: boolean) => void;
   onLeave: (c: ReviewChange) => void;
   onUndecide: (c: ReviewChange) => void;
-  onFinish: () => void;
+  onFinish: (leaveOpen: boolean) => void;
+  onTakeAll: () => void;
+  onLeaveAll: () => void;
+  onReopen: () => void;
+  onFollowUp: () => void;
+  onOpenReview: (id: string) => void;
   onGo: (file: string, line: number) => void;
 }) {
   const report = useMemo(() => md(r.review.replace(/^## Action items[\s\S]*?(?=^## |(?![\s\S]))/im, "")), [r.review]);
   const transcript = useMemo(() => md(r.transcript), [r.transcript]);
   const changes = r.commits.filter((c) => c.kind === "paper");
   const open = changes.filter((c) => !c.decision).length;
+  const bySha = new Map(changes.map((c) => [c.sha, c]));
+  const [asking, setAsking] = useState(false); // the finish check: open changes listed, a choice needed
+  useEffect(() => setAsking(false), [r.id, open]);
+  const listRef = useRef<HTMLDivElement>(null);
+  const goTo = (sha: string) => document.getElementById(`change-${sha}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  // the next open change below the top of the view, else the first one
+  const nextOpen = () => {
+    const els = r.open.map((o) => document.getElementById(`change-${o.sha}`)).filter(Boolean) as HTMLElement[];
+    const el = els.find((e) => e.getBoundingClientRect().top > 80) || els[0];
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const notTaken = changes.filter((c) => c.decision?.decision !== "taken");
   const byId = new Map(r.receipts.map((x) => [x.id, x]));
   const m = r.meta;
   const [checked, setChecked] = useState<Set<string>>(new Set()); // "numbers checked" per change
@@ -165,16 +201,80 @@ function ReviewDetail({
       </div>
       {r.problems.length > 0 && <div className="error">{r.problems.join(" · ")}</div>}
       {r.finished && (
-        <div className="note">Finished: {r.finished.statement} <span className="muted small">(commit {r.finished.commit.slice(0, 8)})</span></div>
+        <div className={`review-result ${notTaken.length ? "partial" : "complete"}`}>
+          <div>
+            <strong>Finished: took {r.counts.taken} of {r.counts.changes}</strong>{" "}
+            <span className="muted small">(commit {r.finished.commit.slice(0, 8)}{r.finishes.length ? `, reopened ${r.finishes.length}×` : ""})</span>
+          </div>
+          <div className="small">{r.finished.statement}</div>
+          {notTaken.length > 0 && (
+            <>
+              <div><strong>Not taken:</strong></div>
+              <ul>
+                {notTaken.map((c) => (
+                  <li key={c.sha}>
+                    <code>{c.sha.slice(0, 8)}</code> {c.subject}{" "}
+                    <span className={c.decision ? "badge" : "badge open"}>{c.decision ? `left${c.decision.why ? `: ${c.decision.why}` : ""}` : "left open"}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <MainCheck r={r} />
+          <div className="actions">
+            <button onClick={onReopen} disabled={!!busy}>{busy === "reopen" ? "Reopening…" : "Reopen this review"}</button>
+            {notTaken.length > 0 && (
+              <button onClick={onFollowUp} disabled={!!busy}>
+                {busy === "follow-up" ? "Making…" : `Follow-up with the ${notTaken.length} not taken`}
+              </button>
+            )}
+            {r.followups.map((id) => (
+              <button key={id} className="link" onClick={() => onOpenReview(id)}>open {id}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {r.skipped && r.skipped.length > 0 && (
+        <div className="error">
+          Not offered in this follow-up (they no longer apply): {r.skipped.map((x) => `${x.sha.slice(0, 8)} ${x.subject}`).join("; ")}
+        </div>
       )}
 
       {r.numbers && <Ledger n={r.numbers} onGo={onGo} />}
 
-      <h3>Changes <span className="muted small">{changes.length - open} of {changes.length} decided</span></h3>
+      <div className={`changes-head ${open ? "has-open" : ""}`}>
+        <h3>
+          Changes{" "}
+          {open ? (
+            <span className="open-count">{open} of {changes.length} change{changes.length === 1 ? "" : "s"} still open</span>
+          ) : (
+            <span className="muted small">all {changes.length} decided</span>
+          )}
+        </h3>
+        {open > 0 && !r.finished && (
+          <>
+            <button onClick={nextOpen}>Next open ↓</button>
+            <button className="primary" onClick={onTakeAll} disabled={!!busy}
+              title="take every open change in branch order; stops at the first that does not apply or changes numbers">
+              {busy === "take-all" ? "Taking…" : `Take all ${open} remaining`}
+            </button>
+          </>
+        )}
+      </div>
+      {r.stopped && (
+        <div className="error">
+          Took {r.took_now?.length || 0}, then stopped at <button className="link" onClick={() => goTo(r.stopped!.sha)}>{r.stopped.sha.slice(0, 8)}</button>{" "}
+          {r.stopped.subject}: {r.stopped.message}
+        </div>
+      )}
+      <div ref={listRef}>
       {changes.map((c) => (
-        <div key={c.sha} className={`change ${c.decision?.decision || ""}`}>
+        <div key={c.sha} id={`change-${c.sha}`} className={`change ${c.decision?.decision || "undecided"}`}>
           <div className="review-bar">
-            <strong>{c.finding || "—"}</strong> <span dangerouslySetInnerHTML={{ __html: inline(c.subject) }} />
+            {!c.decision && <span className="badge open">open</span>}
+            <code title={c.sha}>{c.sha.slice(0, 8)}</code>
+            <strong>{c.finding ? `${c.finding}${c.finding_part ? ` (${c.finding_part.n} of ${c.finding_part.of})` : ""}` : "—"}</strong>{" "}
+            <span dangerouslySetInnerHTML={{ __html: inline(c.subject) }} />
             <span className="muted small">{c.author_decision || "no decision recorded in the session"}</span>
             <span className="spacer" />
             {!c.decision && !r.finished && (
@@ -200,10 +300,29 @@ function ReviewDetail({
               </>
             )}
           </div>
+          {c.builds_on.length > 0 && (
+            <div className="small builds-on">
+              builds on{" "}
+              {c.builds_on.map((b, i) => {
+                const e = bySha.get(b.sha);
+                const st = e?.decision?.decision || "open";
+                return (
+                  <span key={b.sha}>
+                    {i > 0 ? "; " : ""}
+                    <button className="link" onClick={() => goTo(b.sha)}>{b.sha.slice(0, 8)}</button> <span className="muted">({st})</span>{" "}
+                    via {b.files.map((x) => x.split("/").pop()).join(", ")}
+                  </span>
+                );
+              })}{" "}
+              — a further change, not a repeat
+            </div>
+          )}
+          <Files r={r} c={c} />
           {!c.decision && !r.finished && <NumberGuard n={c.numbers} checked={checked.has(c.sha)} onChange={(v) => tick(c.sha, v)} />}
           <Diff text={c.diff} compact />
         </div>
       ))}
+      </div>
 
       <h3>Findings and receipts</h3>
       <table className="findings">
@@ -245,10 +364,40 @@ function ReviewDetail({
           <h3>Finish this review</h3>
           <p className="muted small">
             The review folder (report, findings, receipts, transcript) and your decisions come into the paper as one commit,
-            with your statement. {open ? `${open} change${open === 1 ? " is" : "s are"} not decided yet: they are recorded as such.` : ""}
+            with your statement.
           </p>
           <textarea rows={3} value={statement} onChange={(e) => setStatement(e.target.value)} placeholder="In your own words: what you read, what you kept, and why" />
-          <button className="primary" onClick={onFinish} disabled={!statement.trim() || !!busy}>{busy === "finish" ? "Finishing…" : "Finish and record"}</button>
+          {!asking && (
+            <button className="primary" onClick={() => (open ? setAsking(true) : onFinish(false))} disabled={!statement.trim() || !!busy}>
+              {busy === "finish" ? "Finishing…" : "Finish and record"}
+            </button>
+          )}
+          {asking && (
+            <div className="finish-check">
+              <div>
+                <strong className="open-count">{open} of {changes.length} change{changes.length === 1 ? " is" : "s are"} still open.</strong> Decide them first:
+              </div>
+              <ul>
+                {r.open.map((o) => (
+                  <li key={o.sha}>
+                    <button className="link" onClick={() => goTo(o.sha)}><code>{o.sha.slice(0, 8)}</code></button> {o.subject}
+                    {o.finding ? <span className="muted small"> ({o.finding})</span> : null}
+                  </li>
+                ))}
+              </ul>
+              <MainCheck r={r} />
+              <div className="actions">
+                <button className="primary" onClick={onTakeAll} disabled={!!busy}>Take all remaining</button>
+                <button onClick={onLeaveAll} disabled={!!busy}>Leave all remaining</button>
+                <button onClick={() => setAsking(false)}>Go back</button>
+                <span className="spacer" />
+                <button className="link danger" onClick={() => onFinish(true)} disabled={!!busy}
+                  title="records them in decisions.json as left open at finish, by your choice">
+                  finish anyway, with them open
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </>
@@ -311,6 +460,69 @@ function Ledger({ n, onGo }: { n: NumberLedger; onGo: (file: string, line: numbe
           </ul>
         </details>
       )}
+    </div>
+  );
+}
+
+// The files a change touches: how, with line counts; images as before and after pictures.
+function Files({ r, c }: { r: ReviewView; c: ReviewChange }) {
+  if (!c.changes.length) return null;
+  return (
+    <div className="files small">
+      {c.changes.map((f) => (
+        <div key={f.path} className="file-row">
+          <code>{f.path}</code> <span className="muted">{f.change}{f.binary ? ", binary" : f.lines ? `, +${f.lines.added} −${f.lines.removed}` : ""}</span>
+          {f.image && <Thumbs r={r} c={c} f={f} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Thumbs({ r, c, f }: { r: ReviewView; c: ReviewChange; f: FileChange }) {
+  const ed = useEditor();
+  const name = ed.project?.name || "";
+  const [urls, setUrls] = useState<{ before: string | null; after: string | null }>({ before: null, after: null });
+  useEffect(() => {
+    let live = true;
+    const made: string[] = [];
+    Promise.all([
+      f.change === "added" ? Promise.resolve(null) : api.reviewImage(name, r.id, c.sha, f.path, "before"),
+      f.change === "deleted" ? Promise.resolve(null) : api.reviewImage(name, r.id, c.sha, f.path, "after"),
+    ]).then(([before, after]) => {
+      for (const u of [before, after]) if (u) made.push(u);
+      if (live) setUrls({ before, after });
+    });
+    return () => {
+      live = false;
+      made.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [name, r.id, c.sha, f.path, f.change]);
+  return (
+    <div className="thumbs">
+      <figure>
+        {urls.before ? <a href={urls.before} target="_blank" rel="noreferrer"><img src={urls.before} alt="before" /></a> : <div className="muted">none</div>}
+        <figcaption>before</figcaption>
+      </figure>
+      <figure>
+        {urls.after ? <a href={urls.after} target="_blank" rel="noreferrer"><img src={urls.after} alt="after" /></a> : <div className="muted">none</div>}
+        <figcaption>after {c.sha.slice(0, 8)}</figcaption>
+      </figure>
+    </div>
+  );
+}
+
+// Files where the paper now differs from what the branch ends with.
+function MainCheck({ r }: { r: ReviewView }) {
+  if (!r.branch_vs_main.length) return null;
+  return (
+    <div className="warn small">
+      {r.branch_vs_main.map((m) => (
+        <div key={m.path}>
+          main's <code>{m.path}</code> does not match the branch head
+          {m.not_taken.length > 0 && <> (not taken: {m.not_taken.map((x) => x.sha.slice(0, 8)).join(", ")})</>}
+        </div>
+      ))}
     </div>
   );
 }

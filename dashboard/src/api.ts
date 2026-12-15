@@ -175,7 +175,9 @@ export type Config = {
   stem: { url: string; token: string };
   trail: { uri: string; connected: boolean; written: number; waiting: number; error: string | null } | null;
 };
-export type ReviewRow = { id: string; ref: string; agent?: string; started?: string; changes: number; decided: number; finished: unknown };
+export type ReviewRow = { id: string; ref: string; agent?: string; started?: string; changes: number; decided: number; open: number; finished: unknown };
+export type FileChange = { path: string; change: "added" | "modified" | "deleted"; binary: boolean; image: boolean; lines: { added: number; removed: number } | null };
+export type OpenChange = { sha: string; subject: string; finding: string | null };
 export type ReceiptCheck = { status: string; note?: string; line?: number; still_in_paper?: boolean };
 export type Receipt = { id: string; kind: string; file?: string; line?: number; quote?: string; cite?: string; where?: string; what?: string; how?: string; result?: string; check?: ReceiptCheck };
 export type Finding = { id: string; severity?: string; where?: string; quote?: string; finding?: string; suggestion?: string; status?: string; receipts?: string[] };
@@ -192,6 +194,9 @@ export type ReviewChange = {
   diff: string;
   decision: { decision: "taken" | "left"; landed_as?: string; why?: string; numbers_confirmed?: NumberChange } | null;
   numbers: NumberChange | null;
+  changes: FileChange[]; // the files it changes (review folder left out)
+  builds_on: { sha: string; files: string[] }[]; // earlier changes on the branch to the same files: this one follows them
+  finding_part: { n: number; of: number } | null; // its place among the changes under one finding
 };
 export type ReviewView = {
   id: string;
@@ -207,7 +212,15 @@ export type ReviewView = {
   commits: ReviewChange[];
   problems: string[];
   finished: { at: number; commit: string; statement: string } | null;
+  finishes: { at: number; commit: string; statement: string }[]; // earlier finishes, before a reopen
+  open: OpenChange[]; // changes not yet taken or left, in branch order
+  counts: { changes: number; open: number; taken: number; left: number };
+  followups: string[];
+  branch_vs_main: { path: string; not_taken: { sha: string; subject: string; decision: string | null }[] }[];
   numbers: NumberLedger | null; // every number in the LaTeX sources, the branch against where it started
+  took_now?: string[]; // after "take all remaining"
+  stopped?: { sha: string; subject: string; why: "numbers" | "conflict" | "error"; message: string } | null;
+  skipped?: { sha: string; subject: string; why: string }[]; // a follow-up: changes that did not apply
 };
 export type AgentsState = { present: boolean; current: boolean; version: number | null; ours: boolean; changed?: string[]; commit?: string | null };
 export type PassPreset = { key: string; label: string; prompt: string };
@@ -367,8 +380,20 @@ export const api = {
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/leave`, { why }),
   undecideChange: (name: string, id: string, sha: string) =>
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/undecide`),
-  finishReview: (name: string, id: string, statement: string) =>
-    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/finish`, { statement }),
+  finishReview: (name: string, id: string, statement: string, leaveOpen = false) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/finish`, { statement, leave_open: leaveOpen }),
+  takeRemaining: (name: string, id: string) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/take-remaining`),
+  reopenReview: (name: string, id: string) => call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/reopen`),
+  followUp: (name: string, id: string) => call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/follow-up`),
+  // an image a review change touches, before or after it, as an object URL (the request carries the token)
+  reviewImage: async (name: string, id: string, sha: string, path: string, side: "before" | "after"): Promise<string | null> => {
+    const q = new URLSearchParams({ path, side }).toString();
+    const r = await fetch(`/api${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/image?${q}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    return r.ok ? URL.createObjectURL(await r.blob()) : null;
+  },
   provenanceZip: async (name: string): Promise<Blob> => {
     const r = await fetch(`/api${P(name)}/provenance.zip`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
