@@ -63,6 +63,19 @@ export default function PassesPage() {
     return () => clearInterval(t);
   }, [runningId, open, name, load]);
 
+  // a fix accepted or dismissed (here or under Suggestions) ticks its item on the server:
+  // read the pass again when the status of one of its fixes changes
+  const openId = open?.id;
+  const fixState = (open?.items || [])
+    .flatMap((i) => i.fixes || [])
+    .map((id) => `${id}:${ed.proposals.find((x) => x.id === id)?.status || ""}`)
+    .join(",");
+  useEffect(() => {
+    if (!openId || !fixState) return;
+    api.pass(name, openId).then(setOpen, () => {});
+    load();
+  }, [fixState, openId, name, load]);
+
   if (!ed.project) return <div className="empty">No project open.</div>;
 
   const run = async () => {

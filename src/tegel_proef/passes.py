@@ -234,6 +234,19 @@ def cancel(p: Project, pid: str) -> dict[str, Any]:
     return get(p, pid)
 
 
+def _ticked(p: Project, meta: dict[str, Any]) -> set[int]:
+    """Items the author ticked, plus items with an accepted fix, minus items the
+    author unticked again after that."""
+    s = set(meta.get("done", []))
+    fixes = meta.get("fixes") or {}
+    if fixes:
+        props = p.proposals()
+        for n, ids in fixes.items():
+            if any((props.get(i) or {}).get("status") == "accepted" for i in ids):
+                s.add(int(n))
+    return s - set(meta.get("unticked", []))
+
+
 def get(p: Project, pid: str) -> dict[str, Any]:
     f = _meta_path(p, pid)
     if not f.is_file():
@@ -241,7 +254,7 @@ def get(p: Project, pid: str) -> dict[str, Any]:
     meta = _settle(p, json.loads(f.read_text()))
     md_file = f.with_suffix(".md")
     md = md_file.read_text(errors="replace") if md_file.is_file() else ""
-    ticked = set(meta.get("done", []))
+    ticked = _ticked(p, meta)
     md = with_ticks(md, ticked)
     items = action_items(md)
     fixes = meta.get("fixes") or {}
@@ -257,7 +270,7 @@ def all_passes(p: Project) -> list[dict[str, Any]]:
             m = _settle(p, json.loads(f.read_text()))
             md = f.with_suffix(".md")
             items = action_items(md.read_text(errors="replace")) if md.is_file() else []
-            ticked = set(m.get("done", []))
+            ticked = _ticked(p, m)
             m["items_total"] = len(items)
             m["items_done"] = sum(1 for i in items if i["done"] or i["n"] in ticked)
             out.append(m)
@@ -270,8 +283,11 @@ def mark(p: Project, pid: str, n: int, done: bool) -> dict[str, Any]:
         raise PassError("no such pass")
     meta = json.loads(f.read_text())
     s = set(meta.get("done", []))
+    off = set(meta.get("unticked", []))
     (s.add if done else s.discard)(n)
-    meta["done"] = sorted(s)
+    # unticking an item whose fix was accepted must stick
+    (off.discard if done else off.add)(n)
+    meta["done"], meta["unticked"] = sorted(s), sorted(off)
     _save(p, meta)
     return get(p, pid)
 

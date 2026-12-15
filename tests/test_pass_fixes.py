@@ -72,6 +72,17 @@ def test_an_action_item_becomes_a_proposal_a_commit_and_a_link(tmp_path: Path):
         ["git", "log", "-1", "--format=%B", acc["commit"]], cwd=p.root, capture_output=True, text=True
     ).stdout
     assert trailers(msg)["Proef-Pass"] == [f"{r['id']}#1"]
+    # accepting the fix ticks its action item, here and in the list of passes
+    after = c.get(f"/projects/paper/passes/{r['id']}").json()
+    assert after["items"][0]["done"] and not after["items"][1]["done"]
+    assert "- [x] `sections/anatomy.tex" in after["report"]
+    listed = next(x for x in c.get("/projects/paper/passes").json()["passes"] if x["id"] == r["id"])
+    assert listed["items_done"] == 1
+    # unticking it by hand sticks, and ticking it again works
+    off = c.put(f"/projects/paper/passes/{r['id']}/items/0", json={"done": False}).json()
+    assert not off["items"][0]["done"]
+    on = c.put(f"/projects/paper/passes/{r['id']}/items/0", json={"done": True}).json()
+    assert on["items"][0]["done"]
     # and the provenance graph links the change to the pass that suggested it
     pv.export(p, tmp_path / "crate")
     nodes = {n["@id"]: n for n in json.loads((tmp_path / "crate/provenance.jsonld").read_text())["@graph"]}
