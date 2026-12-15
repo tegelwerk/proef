@@ -1,9 +1,10 @@
 import { Paper } from "@blueskyproject/finch";
 import { useEffect, useState } from "react";
-import { api, type RulesView, type SweepStatus, type SuggestionState } from "../api";
+import { api, type NumberChange, type RulesView, type SweepStatus, type SuggestionState } from "../api";
 import { laneOf, type Lane } from "../components/ActionPanel";
 import { useNavigate } from "react-router";
 import Diff from "../components/Diff";
+import NumberGuard, { mergeNumbers, needsNumbers } from "../components/NumberGuard";
 import ParaDiff, { isRegion, regionText } from "../components/ParaDiff";
 import { useEditor } from "../state";
 import { usageText } from "../usage";
@@ -15,17 +16,26 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
   const nav = useNavigate();
   const [filter, setFilter] = useState<"open" | "all">("open");
   const [touched, setTouched] = useState<Set<string>>(new Set()); // decided here: stay in view
+  const [checked, setChecked] = useState<Set<string>>(new Set()); // "numbers checked" ticks
+  const tick = (id: string, v: boolean) =>
+    setChecked((c) => {
+      const n = new Set(c);
+      if (v) n.add(id);
+      else n.delete(id);
+      return n;
+    });
   if (!ed.project) return <div className="empty">No project open.</div>;
   const mine = ed.proposals.filter((p) => laneOf(p) === lane);
   const rows = mine
     .filter((p) => filter === "all" || touched.has(p.id) || ["pending", "note", "error", "failed"].includes(p.status))
     .sort((a, b) => SHOW.indexOf(a.status) - SHOW.indexOf(b.status) || b.created - a.created);
   const pending = mine.filter((p) => p.status === "pending");
-  const groups = new Map<string, { label: string; source: string; n: number }>();
+  const groups = new Map<string, { label: string; source: string; n: number; numbers: NumberChange }>();
   for (const p of pending) {
     if (!p.group) continue;
-    const g = groups.get(p.group) || { label: p.group_label || p.group, source: p.source || "", n: 0 };
+    const g = groups.get(p.group) || { label: p.group_label || p.group, source: p.source || "", n: 0, numbers: mergeNumbers([]) };
     g.n += 1;
+    g.numbers = mergeNumbers([g.numbers, p.numbers]);
     groups.set(p.group, g);
   }
 
@@ -36,7 +46,8 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
         <label><input type="radio" checked={filter === "all"} onChange={() => setFilter("all")} /> all</label>
         <button onClick={() => ed.refreshProposals()}>Refresh</button>
         {pending.length > 1 && (
-          <button onClick={async () => { for (const p of pending) { setTouched((t) => new Set(t).add(p.id)); await ed.accept(p.id); } }}>Accept all {pending.length}</button>
+          <button title="edits that change numbers are skipped unless their numbers are ticked"
+            onClick={async () => { for (const p of pending) { if (needsNumbers(p.numbers) && !checked.has(p.id)) continue; setTouched((t) => new Set(t).add(p.id)); await ed.accept(p.id, checked.has(p.id)); } }}>Accept all {pending.length}</button>
         )}
       </div>
       {lane === "suggestions" && (
@@ -49,8 +60,9 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
       {[...groups].filter(([, g]) => g.n > 1).map(([id, g]) => (
         <div key={id} className="group-bar">
           <span><strong>{g.label}</strong> <span className="muted small">{g.source} · {g.n} places</span></span>
-          <button className="primary" onClick={() => ed.acceptGroup(id)}>Accept all {g.n}</button>
+          <button className="primary" disabled={g.numbers.changed && !checked.has(`g:${id}`)} onClick={() => ed.acceptGroup(id, checked.has(`g:${id}`))}>Accept all {g.n}</button>
           <button onClick={() => ed.rejectGroup(id)}>Dismiss all</button>
+          <NumberGuard n={g.numbers} checked={checked.has(`g:${id}`)} onChange={(v) => tick(`g:${id}`, v)} />
         </div>
       ))}
       {!rows.length && (
@@ -86,6 +98,7 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
           {p.error && <div className="error">{p.error}</div>}
           {p.kind === "flag" && p.span && <blockquote className="flag-quote">{p.span}</blockquote>}
           {p.diff && (isRegion(p) ? <ParaDiff proposal={p} /> : <Diff text={p.diff} />)}
+          {p.status === "pending" && <NumberGuard n={p.numbers} checked={checked.has(p.id)} onChange={(v) => tick(p.id, v)} />}
           {p.status === "pending" && p.kind === "flag" && (
             <div className="actions">
               <button className="primary" onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.accept(p.id); }}>Done</button>
@@ -94,7 +107,9 @@ export default function ReviewPage({ lane }: { lane: Lane }) {
           )}
           {p.status === "pending" && p.kind !== "flag" && (
             <div className="actions">
-              <button className="primary" onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.accept(p.id); }}>Accept</button>
+              <button className="primary" disabled={needsNumbers(p.numbers) && !checked.has(p.id)}
+                title={needsNumbers(p.numbers) && !checked.has(p.id) ? "this edit changes numbers: tick “numbers checked” first" : undefined}
+                onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.accept(p.id, checked.has(p.id)); }}>Accept</button>
               <button onClick={() => { setTouched((t) => new Set(t).add(p.id)); ed.reject(p.id); }}>Reject</button>
             </div>
           )}

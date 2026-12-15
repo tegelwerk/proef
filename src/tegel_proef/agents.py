@@ -22,7 +22,7 @@ from typing import Any
 
 from .projects import Project
 
-VERSION = 2
+VERSION = 3
 BEGIN = f"<!-- proef:agents v{VERSION} begin (written by proef; edit outside these markers) -->"
 END = "<!-- proef:agents end -->"
 _BLOCK = re.compile(r"<!-- proef:agents v(\d+) begin.*?-->.*?<!-- proef:agents end -->", re.S)
@@ -133,6 +133,7 @@ Author-Decision: agreed in session | proposed only
 
 - No invented citations: a new `\\cite` needs a `source` receipt with a DOI or a bibliography entry that already exists.
 - No changes to numbers, data or results unless a receipt shows where the new value comes from.
+- proef keeps a ledger of every number in the LaTeX sources and compares the branch against `main`: a number that is lost, changed or new shows up, and the author has to confirm each change that touches one before taking it. So keep each number change in a commit of its own, say in the commit message which number changes and why, and never drop a number while rewording a sentence or a table.
 - No reformatting, reflowing or renaming beyond what a finding needs: every changed line is something the author must read.
 - No changes outside the paper's sources and `reviews/<id>/`.
 - When a request is unclear, ask the author, and note the answer in the transcript.

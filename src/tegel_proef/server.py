@@ -509,10 +509,10 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         return {"running": busy, "stats": props.stats(p)}
 
     @app.post("/projects/{name}/groups/{group}/accept", dependencies=[Depends(auth)])
-    def accept_group(name: str, group: str) -> dict[str, Any]:
+    def accept_group(name: str, group: str, confirm_numbers: bool = False) -> dict[str, Any]:
         p = project(name)
         try:
-            out = props.accept_group(p, group)
+            out = props.accept_group(p, group, confirm_numbers)
         except KeyError as e:
             raise HTTPException(404, f"no pending suggestions in {group}") from e
         except Conflict as e:
@@ -707,13 +707,14 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
 
     @app.get("/projects/{name}/proposals", dependencies=[Depends(auth)])
     def list_proposals(name: str) -> list[dict[str, Any]]:
-        return sorted(project(name).proposals().values(), key=lambda r: -r["created"])
+        recs = sorted(project(name).proposals().values(), key=lambda r: -r["created"])
+        return [props.with_numbers(r) for r in recs]
 
     @app.post("/projects/{name}/proposals/{pid}/accept", dependencies=[Depends(auth)])
-    def accept(name: str, pid: str) -> dict[str, Any]:
+    def accept(name: str, pid: str, confirm_numbers: bool = False) -> dict[str, Any]:
         try:
             p = project(name)
-            out = props.accept(p, pid)
+            out = props.accept(p, pid, confirm_numbers)
             refresh_summaries(p)
             suggesting = False
             if out.get("kind") not in props.SUGGESTED:
@@ -846,9 +847,9 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         return review_call(rv.get, project(name), rid)
 
     @app.post("/projects/{name}/reviews/{rid}/changes/{sha}/take", dependencies=[Depends(auth)])
-    def reviews_take(name: str, rid: str, sha: str) -> dict[str, Any]:
+    def reviews_take(name: str, rid: str, sha: str, confirm_numbers: bool = False) -> dict[str, Any]:
         p = project(name)
-        out = review_call(rv.accept, p, rid, sha)
+        out = review_call(rv.accept, p, rid, sha, confirm_numbers)
         refresh_summaries(p)
         return out
 
@@ -863,6 +864,19 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
     @app.post("/projects/{name}/reviews/{rid}/finish", dependencies=[Depends(auth)])
     def reviews_finish(name: str, rid: str, body: FinishReview) -> dict[str, Any]:
         return review_call(rv.finish, project(name), rid, body.statement)
+
+    @app.get("/projects/{name}/numbers", dependencies=[Depends(auth)])
+    def numbers_compare(name: str, old: str = "HEAD", new: str | None = None) -> dict[str, Any]:
+        """The number ledger: every number in the LaTeX sources at two versions
+        (new omitted: the files as they are now), compared."""
+        p = project(name)
+        try:
+            for ref in (old, new):
+                if ref is not None:
+                    p._commit_id(ref)
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+        return rv.number_ledger(p, old, new)
 
     # ---- provenance: the whole history as one record ---------------------------------------
 

@@ -11,6 +11,7 @@ import type { Proposal } from "../api";
 import { useEditor } from "../state";
 import { usageText } from "../usage";
 import Diff from "./Diff";
+import NumberGuard, { needsNumbers } from "./NumberGuard";
 import ParaDiff, { isRegion, regionText } from "./ParaDiff";
 
 const OPEN = new Set(["pending", "note"]);
@@ -43,6 +44,7 @@ const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ 
   const ed = useEditor();
   const [skip, setSkip] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [numbersOk, setNumbersOk] = useState<Set<string>>(new Set()); // "numbers checked" ticks
   const queue = useMemo(
     () => ed.proposals.filter((p) => OPEN.has(p.status) && laneOf(p) === lane).sort(order),
     [ed.proposals, lane],
@@ -70,6 +72,8 @@ const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ 
     if (skip >= queue.length) setSkip(0);
   }, [queue.length, skip]);
 
+  // accepting an edit that changes numbers carries the author's tick (the server refuses it without)
+  const acceptCur = (id: string) => ed.accept(id, numbersOk.has(id));
   const decide = async (fn: (id: string) => Promise<void>) => {
     if (!current || busy) return;
     setBusy(true);
@@ -94,7 +98,7 @@ const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ 
     if (e.key === "Escape") decide(ed.reject);
     else if (e.shiftKey) setSkip((s) => s + 1);
     else if (current.status === "note") decide(ed.reject);
-    else decide(ed.accept);
+    else decide(acceptCur);
   };
   useEffect(() => {
     const h = (e: KeyboardEvent) => keys.current(e);
@@ -106,7 +110,7 @@ const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ 
     accept() {
       if (!current || busy) return false;
       follow.current = true;
-      decide(current.status === "note" ? ed.reject : ed.accept); // a flag's accept is "done"
+      decide(current.status === "note" ? ed.reject : acceptCur); // a flag's accept is "done"
       return true;
     },
     dismiss() {
@@ -182,18 +186,31 @@ const ActionPanel = forwardRef<ActionPanelHandle, Props>(function ActionPanel({ 
         {current.note && <div className="note">{current.note}</div>}
         {isFlag && current.span && <blockquote className="flag-quote">{current.span}</blockquote>}
         {current.diff && (isRegion(current) ? <ParaDiff proposal={current} /> : <Diff text={current.diff} compact />)}
+        <NumberGuard
+          n={current.numbers}
+          checked={numbersOk.has(current.id)}
+          onChange={(v) =>
+            setNumbersOk((o) => {
+              const x = new Set(o);
+              if (v) x.add(current.id);
+              else x.delete(current.id);
+              return x;
+            })
+          }
+        />
       </div>
       <div className="actions">
         {isNote ? (
           <button className="primary" disabled={busy} onClick={() => decide(ed.reject)}>Dismiss</button>
         ) : isFlag ? (
           <>
-            <button className="primary" disabled={busy} onClick={() => decide(ed.accept)} title="looked at: counts as useful">Done</button>
+            <button className="primary" disabled={busy} onClick={() => decide(acceptCur)} title="looked at: counts as useful">Done</button>
             <button disabled={busy} onClick={() => decide(ed.reject)} title="not useful: counts against its rule">Dismiss</button>
           </>
         ) : (
           <>
-            <button className="primary" disabled={busy} onClick={() => decide(ed.accept)}>{busy ? "Applying…" : "Accept"}</button>
+            <button className="primary" disabled={busy || (needsNumbers(current.numbers) && !numbersOk.has(current.id))}
+              onClick={() => decide(acceptCur)}>{busy ? "Applying…" : "Accept"}</button>
             <button disabled={busy} onClick={() => decide(ed.reject)}>Reject</button>
           </>
         )}

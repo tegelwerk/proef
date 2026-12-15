@@ -26,9 +26,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import numbers as nb
 from . import trail
 from .passes import action_items
-from .projects import META, Conflict, Project, ProjectError, _git
+from .projects import META, Conflict, NumbersUnconfirmed, Project, ProjectError, _git
 
 PREFIX = "review/"
 _TRAILER = re.compile(r"^([A-Za-z][A-Za-z0-9-]*): (.+)$")
@@ -159,6 +160,11 @@ def _commits(p: Project, ref: str, base: str, rid: str) -> list[dict[str, Any]]:
         own = f"reviews/{rid}/"
         kind = "record" if files and all(f.startswith(own) for f in files) else "paper"
         t = trailers(msg)
+        full = (
+            _out(p, "show", "--format=", "-U0", sha, "--", *[f for f in files if not f.startswith(own)])
+            if kind == "paper"
+            else ""
+        )
         out.append(
             {
                 "sha": sha,
@@ -176,6 +182,9 @@ def _commits(p: Project, ref: str, base: str, rid: str) -> list[dict[str, Any]]:
                 ]
                 if kind == "paper"
                 else "",
+                # the number guard: numbers this change adds or removes in the paper's
+                # source, and data or code files it changes besides
+                "numbers": nb.of_diff(full) if kind == "paper" else None,
             }
         )
     return out
@@ -255,7 +264,31 @@ def get(p: Project, rid: str) -> dict[str, Any]:
         "commits": commits,
         "problems": problems,
         "finished": st.get("finished"),
+        # the whole paper's numbers: on the branch against where it started, and what
+        # the paper now holds against the branch (after taking changes, should match)
+        "numbers": number_ledger(p, base, ref) if base else None,
     }
+
+
+def tex_at(p: Project, ref: str | None) -> dict[str, str]:
+    """The paper's LaTeX sources at a commit (None: as they are on disk now), without
+    review folders."""
+    out: dict[str, str] = {}
+    if ref is None:
+        for f in p.root.rglob("*.tex"):
+            rel = f.relative_to(p.root).as_posix()
+            if not rel.startswith((".proef/", ".build/", "reviews/")):
+                out[rel] = f.read_text(errors="replace")
+        return out
+    for rel in _out(p, "ls-tree", "-r", "--name-only", ref).splitlines():
+        if rel.endswith(".tex") and not rel.startswith("reviews/"):
+            out[rel] = _show(p, ref, rel) or ""
+    return out
+
+
+def number_ledger(p: Project, old: str | None, new: str | None) -> dict[str, Any]:
+    """Every number in the LaTeX sources at two versions, compared."""
+    return nb.compare_ledgers(nb.ledger(tex_at(p, old)), nb.ledger(tex_at(p, new)))
 
 
 def _record(p: Project, rid: str) -> None:
@@ -275,8 +308,10 @@ def _who(p: Project) -> str:
     return f"{name} <{mail}>" if mail else name
 
 
-def accept(p: Project, rid: str, sha: str) -> dict[str, Any]:
-    """Apply one commit of the review on the current branch, keeping its origin."""
+def accept(p: Project, rid: str, sha: str, confirm_numbers: bool = False) -> dict[str, Any]:
+    """Apply one commit of the review on the current branch, keeping its origin. A
+    change that adds, removes or alters a number, or changes data or code files,
+    needs ``confirm_numbers``."""
     ref = _ref(p, rid)
     st = _state(p, rid)
     if st.get("finished"):
@@ -287,6 +322,10 @@ def accept(p: Project, rid: str, sha: str) -> dict[str, Any]:
     c = next((c for c in _commits(p, ref, base, rid) if c["sha"] == sha), None)
     if c is None or c["kind"] != "paper":
         raise ProjectError("not a change to the paper on this review branch")
+    n = c["numbers"] or {}
+    guarded = bool(n.get("changed"))
+    if guarded and not confirm_numbers:
+        raise NumbersUnconfirmed(f"this change touches numbers ({nb.summary(n)}): confirm them before taking it")
     p.commit("Save point before taking a review change")
     paths = [f for f in c["files"] if not f.startswith(f"reviews/{rid}/")]
     diff = _out(p, "diff", "--binary", f"{sha}^", sha, "--", *paths)
@@ -296,12 +335,16 @@ def accept(p: Project, rid: str, sha: str) -> dict[str, Any]:
         raise Conflict(f"this change no longer applies (the lines moved on since the review): {r.stderr.strip()[:300]}")
     msg = c["message"].rstrip()
     add = [f"Review-Commit: {sha}", f"Review-Branch: {PREFIX}{rid}", f"Accepted-By: {_who(p)}"]
+    if guarded:
+        add.append(f"Numbers-Confirmed: {nb.summary(n)} by {_who(p)}")
     msg += ("\n" if c["trailers"] else "\n\n") + "\n".join(add)
     r2 = _git(p.root, "commit", "-q", "--author", c["author"], "-m", msg)
     if r2.returncode != 0:
         raise ProjectError(r2.stderr.strip() or "nothing to commit: the paper already has this change")
     new = _out(p, "rev-parse", "HEAD").strip()
     st["decisions"][sha] = {"decision": "taken", "at": time.time(), "landed_as": new, "by": _who(p)}
+    if guarded:
+        st["decisions"][sha]["numbers_confirmed"] = {k: n.get(k) for k in ("removed", "added")}
     _save_state(p, rid, st)
     _record(p, rid)
     return get(p, rid)
@@ -359,6 +402,7 @@ def finish(p: Project, rid: str, statement: str) -> dict[str, Any]:
                 "decision": (st["decisions"].get(c["sha"]) or {}).get("decision", "not decided"),
                 "landed_as": (st["decisions"].get(c["sha"]) or {}).get("landed_as"),
                 "why": (st["decisions"].get(c["sha"]) or {}).get("why"),
+                "numbers_confirmed": (st["decisions"].get(c["sha"]) or {}).get("numbers_confirmed"),
             }
             for c in paper_commits
         ],

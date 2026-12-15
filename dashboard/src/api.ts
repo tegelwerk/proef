@@ -40,6 +40,7 @@ export type Proposal = {
   source?: string; // suggestions: "repeated change", "look-over"
   confidence?: "high" | "medium" | "low";
   group?: string; // suggestions that can be accepted together
+  numbers?: NumberChange; // the number guard: numbers this edit adds or removes
   group_label?: string;
   rule_id?: string;
   rule_text?: string;
@@ -144,6 +145,17 @@ export type LlmCall = {
   usage: { prompt_tokens?: number; completion_tokens?: number; cached_tokens?: number } | null;
   error: string | null;
 };
+export type NumberSeen = { value: string; context: string };
+export type NumberChange = { removed: NumberSeen[]; added: NumberSeen[]; changed: boolean; other_files?: string[] };
+export type LedgerEntry = { value: string; file: string; line: number; context: string; in: string | null; label: string | null };
+export type NumberLedger = {
+  changed: { old: LedgerEntry; new: LedgerEntry }[];
+  lost: LedgerEntry[];
+  added: LedgerEntry[];
+  counted: { before: number; after: number; tables_before: number };
+  clean: boolean;
+};
+
 export type SuggestionState = { running: boolean; stats: Record<string, { accepted: number; dismissed: number }> };
 export type PaperContextView = {
   style_file: string | null;
@@ -178,7 +190,8 @@ export type ReviewChange = {
   finding: string | null;
   author_decision: string | null;
   diff: string;
-  decision: { decision: "taken" | "left"; landed_as?: string; why?: string } | null;
+  decision: { decision: "taken" | "left"; landed_as?: string; why?: string; numbers_confirmed?: NumberChange } | null;
+  numbers: NumberChange | null;
 };
 export type ReviewView = {
   id: string;
@@ -194,6 +207,7 @@ export type ReviewView = {
   commits: ReviewChange[];
   problems: string[];
   finished: { at: number; commit: string; statement: string } | null;
+  numbers: NumberLedger | null; // every number in the LaTeX sources, the branch against where it started
 };
 export type AgentsState = { present: boolean; current: boolean; version: number | null; ours: boolean; changed?: string[]; commit?: string | null };
 export type PassPreset = { key: string; label: string; prompt: string };
@@ -298,10 +312,12 @@ export const api = {
   saveContextConfig: (name: string, config: ContextConfig) =>
     call<{ config: ContextConfig; problems: string[] }>("PUT", `${P(name)}/context-config`, { config }),
   refreshSummaries: (name: string) => call<SummaryState>("POST", `${P(name)}/summaries/refresh`),
-  accept: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/accept`),
+  accept: (name: string, id: string, confirmNumbers = false) =>
+    call<Proposal>("POST", `${P(name)}/proposals/${id}/accept`, undefined, confirmNumbers ? { confirm_numbers: "true" } : undefined),
   reject: (name: string, id: string) => call<Proposal>("POST", `${P(name)}/proposals/${id}/reject`),
-  acceptGroup: (name: string, g: string) =>
-    call<{ accepted: number; left: number; commit: string | null }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/accept`),
+  acceptGroup: (name: string, g: string, confirmNumbers = false) =>
+    call<{ accepted: number; left: number; commit: string | null }>(
+      "POST", `${P(name)}/groups/${encodeURIComponent(g)}/accept`, undefined, confirmNumbers ? { confirm_numbers: "true" } : undefined),
   rejectGroup: (name: string, g: string) => call<{ dismissed: number }>("POST", `${P(name)}/groups/${encodeURIComponent(g)}/reject`),
   suggestions: (name: string) => call<SuggestionState>("GET", `${P(name)}/suggestions`),
   rules: (name: string) => call<RulesView>("GET", `${P(name)}/rules`),
@@ -342,8 +358,11 @@ export const api = {
   reviews: (name: string, fetch = false) =>
     call<{ fetch_error: string | null; reviews: ReviewRow[] }>("GET", `${P(name)}/reviews${fetch ? "?fetch=true" : ""}`),
   review: (name: string, id: string) => call<ReviewView>("GET", `${P(name)}/reviews/${encodeURIComponent(id)}`),
-  takeChange: (name: string, id: string, sha: string) =>
-    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/take`),
+  takeChange: (name: string, id: string, sha: string, confirmNumbers = false) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/take`, undefined,
+      confirmNumbers ? { confirm_numbers: "true" } : undefined),
+  numbers: (name: string, old = "HEAD", neu?: string) =>
+    call<NumberLedger>("GET", `${P(name)}/numbers`, undefined, { old, ...(neu ? { new: neu } : {}) }),
   leaveChange: (name: string, id: string, sha: string, why: string) =>
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/leave`, { why }),
   undecideChange: (name: string, id: string, sha: string) =>

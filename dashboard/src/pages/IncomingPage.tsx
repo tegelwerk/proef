@@ -1,7 +1,8 @@
 import { Paper } from "@blueskyproject/finch";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, type Receipt, type ReviewChange, type ReviewRow, type ReviewView } from "../api";
+import { api, type LedgerEntry, type NumberLedger, type Receipt, type ReviewChange, type ReviewRow, type ReviewView } from "../api";
+import NumberGuard, { needsNumbers } from "../components/NumberGuard";
 import Diff from "../components/Diff";
 import { inline, md } from "../lib/markdown";
 import { useEditor } from "../state";
@@ -108,7 +109,7 @@ export default function IncomingPage() {
               setWhy={setWhy}
               statement={statement}
               setStatement={setStatement}
-              onTake={(c) => act(c.sha, () => api.takeChange(name, open.id, c.sha), true)}
+              onTake={(c, ok) => act(c.sha, () => api.takeChange(name, open.id, c.sha, ok), true)}
               onLeave={(c) => act(c.sha, () => api.leaveChange(name, open.id, c.sha, why[c.sha] || ""))}
               onUndecide={(c) => act(c.sha, () => api.undecideChange(name, open.id, c.sha))}
               onFinish={() => act("finish", () => api.finishReview(name, open.id, statement), true)}
@@ -133,7 +134,7 @@ function ReviewDetail({
   setWhy: (f: (w: Record<string, string>) => Record<string, string>) => void;
   statement: string;
   setStatement: (s: string) => void;
-  onTake: (c: ReviewChange) => void;
+  onTake: (c: ReviewChange, numbersChecked: boolean) => void;
   onLeave: (c: ReviewChange) => void;
   onUndecide: (c: ReviewChange) => void;
   onFinish: () => void;
@@ -145,6 +146,14 @@ function ReviewDetail({
   const open = changes.filter((c) => !c.decision).length;
   const byId = new Map(r.receipts.map((x) => [x.id, x]));
   const m = r.meta;
+  const [checked, setChecked] = useState<Set<string>>(new Set()); // "numbers checked" per change
+  const tick = (sha: string, v: boolean) =>
+    setChecked((o) => {
+      const x = new Set(o);
+      if (v) x.add(sha);
+      else x.delete(sha);
+      return x;
+    });
   return (
     <>
       <div className="review-bar">
@@ -159,6 +168,8 @@ function ReviewDetail({
         <div className="note">Finished: {r.finished.statement} <span className="muted small">(commit {r.finished.commit.slice(0, 8)})</span></div>
       )}
 
+      {r.numbers && <Ledger n={r.numbers} onGo={onGo} />}
+
       <h3>Changes <span className="muted small">{changes.length - open} of {changes.length} decided</span></h3>
       {changes.map((c) => (
         <div key={c.sha} className={`change ${c.decision?.decision || ""}`}>
@@ -170,10 +181,18 @@ function ReviewDetail({
               <>
                 <input placeholder="why leave it (optional)" value={why[c.sha] || ""} onChange={(e) => setWhy((w) => ({ ...w, [c.sha]: e.target.value }))} />
                 <button onClick={() => onLeave(c)} disabled={!!busy}>Leave</button>
-                <button className="primary" onClick={() => onTake(c)} disabled={!!busy}>{busy === c.sha ? "Taking…" : "Take"}</button>
+                <button className="primary" onClick={() => onTake(c, checked.has(c.sha))}
+                  disabled={!!busy || (needsNumbers(c.numbers) && !checked.has(c.sha))}
+                  title={needsNumbers(c.numbers) && !checked.has(c.sha) ? "this change alters numbers: tick “numbers checked” first" : undefined}>
+                  {busy === c.sha ? "Taking…" : "Take"}
+                </button>
               </>
             )}
-            {c.decision?.decision === "taken" && <span className="badge ok">taken as {c.decision.landed_as?.slice(0, 8)}</span>}
+            {c.decision?.decision === "taken" && (
+              <span className="badge ok">
+                taken as {c.decision.landed_as?.slice(0, 8)}{c.decision.numbers_confirmed ? " · numbers confirmed" : ""}
+              </span>
+            )}
             {c.decision?.decision === "left" && (
               <>
                 <span className="badge">left{c.decision.why ? `: ${c.decision.why}` : ""}</span>
@@ -181,6 +200,7 @@ function ReviewDetail({
               </>
             )}
           </div>
+          {!c.decision && !r.finished && <NumberGuard n={c.numbers} checked={checked.has(c.sha)} onChange={(v) => tick(c.sha, v)} />}
           <Diff text={c.diff} compact />
         </div>
       ))}
@@ -232,5 +252,65 @@ function ReviewDetail({
         </div>
       )}
     </>
+  );
+}
+
+// The number ledger: every number in the LaTeX sources, on the branch against where it started.
+function Ledger({ n, onGo }: { n: NumberLedger; onGo: (file: string, line: number) => void }) {
+  const at = (e: LedgerEntry) => (
+    <button className="link where" onClick={() => onGo(e.file, e.line)}>
+      {e.file}:{e.line}
+    </button>
+  );
+  const where = (e: LedgerEntry) => (e.in === "table" ? ` in table${e.label ? ` ${e.label}` : ""}` : e.in ? ` in ${e.in}` : "");
+  return (
+    <div className={`ledger ${n.clean ? "clean" : ""}`}>
+      <h3>
+        Numbers{" "}
+        <span className="muted small">
+          {n.counted.before} in the LaTeX sources where the branch started, {n.counted.after} on the branch
+        </span>
+      </h3>
+      {n.clean && <div className="badge ok">no number changed, lost or added</div>}
+      {n.lost.length > 0 && (
+        <>
+          <div><strong className="num-gone">Lost: {n.lost.length}</strong> <span className="muted small">(lines as they were where the branch started)</span></div>
+          <ul>
+            {n.lost.map((e, i) => (
+              <li key={`l${i}`}>
+                <span className="num-gone">{e.value}</span> {at(e)}
+                {where(e)} <span className="muted small">{e.context}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {n.changed.length > 0 && (
+        <>
+          <div><strong>Changed: {n.changed.length}</strong></div>
+          <ul>
+            {n.changed.map((c, i) => (
+              <li key={`c${i}`}>
+                <span className="num-gone">{c.old.value}</span> → <span className="num-new">{c.new.value}</span> {at(c.new)}
+                {where(c.new)} <span className="muted small">{c.new.context}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {n.added.length > 0 && (
+        <details>
+          <summary><strong className="num-new">New: {n.added.length}</strong> <span className="muted small">(lines on the branch)</span></summary>
+          <ul>
+            {n.added.map((e, i) => (
+              <li key={`a${i}`}>
+                <span className="num-new">{e.value}</span> {at(e)}
+                {where(e)} <span className="muted small">{e.context}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }

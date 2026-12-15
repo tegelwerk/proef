@@ -46,6 +46,10 @@ class Conflict(RuntimeError):
     """The file changed since the version the caller started from."""
 
 
+class NumbersUnconfirmed(Conflict):
+    """A change adds, removes or alters numbers the author has not confirmed."""
+
+
 def version_of(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 

@@ -51,7 +51,7 @@ def test_the_authors_own_text_and_claude_md_are_kept(tmp_path: Path):
     r = c.post("/projects/paper/agents").json()
     assert r["changed"] == ["AGENTS.md"]
     text = (root / "AGENTS.md").read_text()
-    assert text.startswith("# My notes\n\nUse British spelling.") and "proef:agents v2 begin" in text
+    assert text.startswith("# My notes\n\nUse British spelling.") and "proef:agents v3 begin" in text
     assert (root / "CLAUDE.md").read_text() == "my own claude rules\n"
     # the main file changes: the rules follow, the author's text stays
     p = ProjectStore(tmp_path / "projects").get("paper")
@@ -60,5 +60,5 @@ def test_the_authors_own_text_and_claude_md_are_kept(tmp_path: Path):
     assert c.get("/projects/paper/agents").json()["current"] is False
     c.post("/projects/paper/agents")
     text = (root / "AGENTS.md").read_text()
-    assert "Main file: `paper/main.tex`" in text and text.count("proef:agents v2 begin") == 1
+    assert "Main file: `paper/main.tex`" in text and text.count("proef:agents v3 begin") == 1
     assert text.startswith("# My notes") and p.main == "paper/main.tex"

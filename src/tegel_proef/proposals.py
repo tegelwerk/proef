@@ -37,10 +37,11 @@ from typing import Any
 from tegel_proef import latex as lx
 
 from . import inbox, trail
+from . import numbers as nb
 from . import regions as rg
 from . import summaries as sm
 from .llm import Complete
-from .projects import Conflict, Project, version_of
+from .projects import Conflict, NumbersUnconfirmed, Project, version_of
 
 NOT_PLACES = ("inbox", "cursor")
 BIG_SPAN = 1500  # characters: a selection this long is rewritten as a region
@@ -167,6 +168,7 @@ def trailers(p: Project, recs: list[dict[str, Any]]) -> list[tuple[str, str]]:
     # the full-paper pass and its action item (numbered from 1, as on the page)
     out += [("Proef-Pass", tag) for tag in dict.fromkeys(f"{x['id']}#{int(x['n']) + 1}" for x in passes)]
     out += [("Proef-Trail", uri) for r in shown if (uri := trail.record_uri(p.root, "proposals", r["id"]))]
+    out += [("Numbers-Confirmed", nb.summary(r["numbers_confirmed"])) for r in shown if r.get("numbers_confirmed")]
     if len(recs) > len(shown):
         out.append(("Proef-More-Proposals", str(len(recs) - len(shown))))
     return out
@@ -373,16 +375,43 @@ def _sum_usage(us: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {k: sum(int(u.get(k) or 0) for u in us) for k in keys}
 
 
+def with_numbers(rec: dict[str, Any]) -> dict[str, Any]:
+    """A proposal with the numbers its edit adds or removes (the number guard)."""
+    if rec.get("status") == "pending" and rec.get("kind") != "flag":
+        return {**rec, "numbers": nb.of_proposal(rec)}
+    return rec
+
+
+def _who(p: Project) -> str:
+    from .reviews import _who as who
+
+    return who(p)
+
+
+def _guard(recs: list[dict[str, Any]], confirm_numbers: bool, who: str) -> None:
+    """Refuse a change that touches numbers unless the author confirmed them; record
+    the confirmation on each proposal that needed it."""
+    touched = [(r, nb.of_proposal(r)) for r in recs if r.get("kind") != "flag"]
+    touched = [(r, n) for r, n in touched if n["changed"]]
+    if touched and not confirm_numbers:
+        n = nb.merge([x for _, x in touched])
+        raise NumbersUnconfirmed(f"this change touches numbers ({nb.summary(n)}): confirm them before accepting")
+    for r, n in touched:
+        r["numbers_confirmed"] = {**n, "by": who, "at": time.time()}
+
+
 @_locked
-def accept(p: Project, pid: str) -> dict[str, Any]:
+def accept(p: Project, pid: str, confirm_numbers: bool = False) -> dict[str, Any]:
     """Apply every part of a proposal, or none: each edit must still occur
-    exactly once in its file, and no two may overlap. One commit."""
+    exactly once in its file, and no two may overlap. One commit. A proposal that
+    adds, removes or alters a number needs ``confirm_numbers``."""
     props = p.proposals()
     rec = props.get(pid)
     if not rec:
         raise KeyError(pid)
     if rec["status"] != "pending":
         raise Conflict(f"proposal is {rec['status']}, not pending")
+    _guard([rec], confirm_numbers, _who(p))
     if rec.get("kind") == "flag":  # looked at: nothing to apply, but it counts as kept
         rec.update({"status": "accepted", "accepted": time.time()})
         props[pid] = rec
@@ -463,13 +492,14 @@ def stats(p: Project) -> dict[str, Any]:
 
 
 @_locked
-def accept_group(p: Project, group: str) -> dict[str, Any]:
+def accept_group(p: Project, group: str, confirm_numbers: bool = False) -> dict[str, Any]:
     """Every pending suggestion of one group (all repeats of one change), in one commit.
     Places whose text has changed since are left pending, with the reason."""
     props = p.proposals()
     members = [r for r in props.values() if r.get("group") == group and r["status"] == "pending"]
     if not members:
         raise KeyError(group)
+    _guard(members, confirm_numbers, _who(p))
     texts: dict[str, tuple[str, str]] = {}
     done, failed = [], []
     by_file: dict[str, list[dict[str, Any]]] = {}

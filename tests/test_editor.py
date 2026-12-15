@@ -178,9 +178,12 @@ def test_compile_synctex_and_voice_edits_end_to_end(app_and_llm) -> None:
         and "a figure (its LaTeX environment)" in llm.seen[0][1]["content"]
     )
 
-    # accept both: one commit each
+    # accept both: one commit each (the caption edit adds a number, "200": the guard
+    # holds it until the author confirms the numbers)
     for m in made:
         r = c.post(f"/projects/paper/proposals/{m['id']}/accept")
+        if r.status_code == 409 and "touches numbers" in r.text:
+            r = c.post(f"/projects/paper/proposals/{m['id']}/accept?confirm_numbers=true")
         assert r.status_code == 200, r.text
         assert r.json()["status"] == "accepted" and r.json()["commit"]
     new = (root / "sections/anatomy.tex").read_text()

@@ -47,9 +47,9 @@ type Editor = {
   proposals: Proposal[];
   refreshProposals: () => Promise<void>;
   addProposals: (p: Proposal[]) => void;
-  accept: (id: string) => Promise<void>;
+  accept: (id: string, confirmNumbers?: boolean) => Promise<void>;
   reject: (id: string) => Promise<void>;
-  acceptGroup: (group: string) => Promise<void>;
+  acceptGroup: (group: string, confirmNumbers?: boolean) => Promise<void>;
   // roll back: one version's change (or an accepted edit's), or the paper to a version
   rollback: (how: { version?: string; proposal?: string; restore?: string }) => Promise<boolean>;
   changes: number; // bumped after anything that adds a version
@@ -224,12 +224,12 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const addProposals = useCallback((p: Proposal[]) => setProposals((old) => [...p, ...old]), []);
 
   const accept = useCallback(
-    async (id: string) => {
+    async (id: string, confirmNumbers = false) => {
       if (!project) return;
       const rec = proposals.find((p) => p.id === id);
       if (rec?.file && rec.file === path && dirty && !(await save())) return;
       try {
-        const done = await api.accept(project.name, id);
+        const done = await api.accept(project.name, id, confirmNumbers);
         setProposals((old) => old.map((p) => (p.id === id ? done : p)));
         if (done.file && done.file === path) await openFile(done.file);
         say(`Applied to ${done.file}${done.commit ? ` (commit ${done.commit})` : ""}${done.suggesting ? "; looking for the same change elsewhere…" : ""}`);
@@ -238,9 +238,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
         if (settings.autoCompile || done.kind === "compile-fix") await compile();
       } catch (e) {
         say((e as Error).message);
+        // refused by the number guard: fetch the proposal with its numbers, to tick them
+        if (/touches numbers/.test((e as Error).message)) await refreshProposals();
       }
     },
-    [project, proposals, path, dirty, save, openFile, settings.autoCompile, compile, watchSuggestions],
+    [project, proposals, path, dirty, save, openFile, settings.autoCompile, compile, watchSuggestions, refreshProposals],
   );
 
   const reject = useCallback(
@@ -284,11 +286,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   );
 
   const acceptGroup = useCallback(
-    async (group: string) => {
+    async (group: string, confirmNumbers = false) => {
       if (!project) return;
       if (dirty && !(await save())) return;
       try {
-        const r = await api.acceptGroup(project.name, group);
+        const r = await api.acceptGroup(project.name, group, confirmNumbers);
         await refreshProposals();
         if (path) await openFile(path);
         say(`Applied in ${r.accepted} place${r.accepted === 1 ? "" : "s"}${r.left ? `; ${r.left} no longer apply` : ""}${r.commit ? ` (commit ${r.commit})` : ""}`);
