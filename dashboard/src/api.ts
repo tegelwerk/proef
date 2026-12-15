@@ -175,7 +175,36 @@ export type Config = {
   stem: { url: string; token: string };
   trail: { uri: string; connected: boolean; written: number; waiting: number; error: string | null } | null;
 };
-export type ReviewRow = { id: string; ref: string; agent?: string; started?: string; changes: number; decided: number; open: number; finished: unknown };
+export type ReviewRow = { id: string; ref: string; agent?: string; started?: string; changes: number; decided: number; open: number; finished: unknown; time: string };
+export type DigestCommit = {
+  sha: string;
+  subject: string;
+  message: string;
+  author: string;
+  time: string;
+  via: "outside" | "proef";
+  changes: FileChange[];
+  numbers: NumberChange;
+  diff: string;
+};
+export type DigestRow = {
+  id: string;
+  why: "pull" | "asked";
+  before: string;
+  after: string;
+  created: number;
+  counts: { commits: number; outside: number; files: number };
+  authors: string[];
+  read: { by: string; at: number } | null;
+  numbers_clean: boolean | null;
+  summarised: boolean;
+};
+export type Digest = DigestRow & {
+  commits: DigestCommit[];
+  files: { path: string; commits: string[]; image: boolean }[];
+  numbers: NumberLedger;
+  summary: { text: string; at: number; truncated: boolean } | null;
+};
 export type FileChange = { path: string; change: "added" | "modified" | "deleted"; binary: boolean; image: boolean; lines: { added: number; removed: number } | null };
 export type OpenChange = { sha: string; subject: string; finding: string | null };
 export type ReceiptCheck = { status: string; note?: string; line?: number; still_in_paper?: boolean };
@@ -270,6 +299,7 @@ export type RemoteState = {
   unsaved?: boolean;
   error?: string;
   pulled?: number;
+  digest?: { id: string; counts: { commits: number; outside: number; files: number }; authors: string[] } | null;
 };
 export type SourceHit = { path: string; line: number; column: number };
 export type PdfBox = { page: number; x: number; y: number; w: number; h: number };
@@ -382,6 +412,19 @@ export const api = {
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/undecide`),
   finishReview: (name: string, id: string, statement: string, leaveOpen = false) =>
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/finish`, { statement, leave_open: leaveOpen }),
+  digests: (name: string) => call<{ digests: DigestRow[]; unread: number }>("GET", `${P(name)}/digests`),
+  digest: (name: string, id: string) => call<Digest>("GET", `${P(name)}/digests/${encodeURIComponent(id)}`),
+  makeDigest: (name: string, since: string, to?: string) => call<Digest>("POST", `${P(name)}/digests`, { since, to: to || null }),
+  readDigest: (name: string, id: string, read = true) =>
+    call<Digest>("POST", `${P(name)}/digests/${encodeURIComponent(id)}/read`, undefined, { read: String(read) }),
+  summariseDigest: (name: string, id: string) => call<Digest>("POST", `${P(name)}/digests/${encodeURIComponent(id)}/summary`),
+  digestImage: async (name: string, id: string, sha: string, path: string, side: "before" | "after"): Promise<string | null> => {
+    const q = new URLSearchParams({ sha, path, side }).toString();
+    const r = await fetch(`/api${P(name)}/digests/${encodeURIComponent(id)}/image?${q}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    return r.ok ? URL.createObjectURL(await r.blob()) : null;
+  },
   takeRemaining: (name: string, id: string) =>
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/take-remaining`),
   reopenReview: (name: string, id: string) => call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/reopen`),

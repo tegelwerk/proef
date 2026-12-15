@@ -24,6 +24,7 @@ from . import compile_fixes as cf
 from . import consistency as cs
 from . import context as ctx
 from . import ctxconfig, inbox, llmlog, trail
+from . import digest as dg
 from . import passes as pa
 from . import proposals as props
 from . import regions as rg
@@ -71,6 +72,11 @@ class PassRequest(BaseModel):
 
 class LeaveChange(BaseModel):
     why: str = ""
+
+
+class DigestRange(BaseModel):
+    since: str  # a version (commit, or a ref such as HEAD~5)
+    to: str | None = None
 
 
 class FinishReview(BaseModel):
@@ -826,6 +832,66 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         if out.get("pulled"):
             refresh_summaries(p)
         return out
+
+    # ---- changes on main: digests of what arrived from elsewhere -------------------------
+
+    def _git_head(p: Any) -> str:
+        return str(rv._out(p, "rev-parse", "HEAD").strip())
+
+    def digest_call(fn: Any, *args: Any) -> dict[str, Any]:
+        try:
+            return dict(fn(*args))
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/projects/{name}/digests", dependencies=[Depends(auth)])
+    def digests_list(name: str) -> dict[str, Any]:
+        p = project(name)
+        rows = dg.listing(p)
+        return {"digests": rows, "unread": sum(1 for r in rows if not r["read"])}
+
+    @app.post("/projects/{name}/digests", dependencies=[Depends(auth)])
+    def digests_make(name: str, body: DigestRange) -> dict[str, Any]:
+        """A digest of the commits between two versions (to omitted: the paper now)."""
+        p = project(name)
+        try:
+            old = p._commit_id(body.since)
+            new = p._commit_id(body.to) if body.to else _git_head(p)
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+        d = dg.make(p, old, new, "asked")
+        if d is None:
+            raise HTTPException(400, "no commits between those versions")
+        return d
+
+    @app.get("/projects/{name}/digests/{did}", dependencies=[Depends(auth)])
+    def digests_get(name: str, did: str) -> dict[str, Any]:
+        return digest_call(dg.get, project(name), did)
+
+    @app.get("/projects/{name}/digests/{did}/image", dependencies=[Depends(auth)])
+    def digests_image(name: str, did: str, sha: str, path: str, side: str = "after") -> Response:
+        try:
+            data, kind = dg.image(project(name), did, sha, path, "before" if side == "before" else "after")
+        except ProjectError as e:
+            raise HTTPException(404, str(e)) from e
+        return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.post("/projects/{name}/digests/{did}/read", dependencies=[Depends(auth)])
+    def digests_read(name: str, did: str, read: bool = True) -> dict[str, Any]:
+        p = project(name)
+        return digest_call(dg.mark_read, p, did, rv._who(p), read)
+
+    @app.post("/projects/{name}/digests/{did}/summary", dependencies=[Depends(auth)])
+    def digests_summary(name: str, did: str) -> dict[str, Any]:
+        """A model's plain-words summary of the digest (the pass model: best, unless set)."""
+        p = project(name)
+        complete, _alias = pass_model(p, "frontier")  # a diff summary: a quick model is enough
+        try:
+            return dict(dg.summarise(p, did, complete))
+        except ProjectError as e:
+            raise HTTPException(400, str(e)) from e
+        except Exception as e:  # noqa: BLE001 - the model call failed: say so
+            raise HTTPException(502, f"the summary failed: {type(e).__name__}: {str(e)[:300]}") from e
 
     # ---- incoming reviews: review/* branches from outside sessions -------------------------
 

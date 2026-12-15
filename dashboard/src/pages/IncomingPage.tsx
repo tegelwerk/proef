@@ -89,8 +89,10 @@ export default function IncomingPage() {
           <button onClick={() => load(true)} disabled={busy === "fetch"}>{busy === "fetch" ? "Fetching…" : "Fetch from GitHub"}</button>
           <ul className="pass-list">
             {rows.map((r) => (
-              <li key={r.id} className={open?.id === r.id ? "active" : ""} onClick={() => api.review(name, r.id).then(setOpen, (e: Error) => setErr(e.message))}>
-                <div><strong>{r.id}</strong></div>
+              <li key={r.id} className={`${open?.id === r.id ? "active" : ""} ${r.finished ? "done" : ""}`}
+                title={r.finished ? "finished: acted on" : undefined}
+                onClick={() => api.review(name, r.id).then(setOpen, (e: Error) => setErr(e.message))}>
+                <div><strong>{r.id}</strong>{r.finished ? <span className="badge">done</span> : null}</div>
                 <div className="muted small">
                   {r.agent || "unknown session"} · {r.finished ? "finished" : `${r.decided}/${r.changes} decided`}
                   {r.open > 0 && <span className="badge open">{r.open} open</span>}
@@ -191,7 +193,7 @@ function ReviewDetail({
       return x;
     });
   return (
-    <>
+    <div className={r.finished ? "review-done" : ""}>
       <div className="review-bar">
         <strong>{r.id}</strong>
         <span className="muted small">
@@ -199,7 +201,7 @@ function ReviewDetail({
           {m.compiled ? ` · ${m.compiled}` : ""}
         </span>
       </div>
-      {r.problems.length > 0 && <div className="error">{r.problems.join(" · ")}</div>}
+      {r.problems.length > 0 && !r.finished && <div className="error">{r.problems.join(" · ")}</div>}
       {r.finished && (
         <div className={`review-result ${notTaken.length ? "partial" : "complete"}`}>
           <div>
@@ -400,12 +402,14 @@ function ReviewDetail({
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }
 
 // The number ledger: every number in the LaTeX sources, on the branch against where it started.
-function Ledger({ n, onGo }: { n: NumberLedger; onGo: (file: string, line: number) => void }) {
+export function Ledger({
+  n, onGo, before = "where the branch started", after = "on the branch",
+}: { n: NumberLedger; onGo: (file: string, line: number) => void; before?: string; after?: string }) {
   const at = (e: LedgerEntry) => (
     <button className="link where" onClick={() => onGo(e.file, e.line)}>
       {e.file}:{e.line}
@@ -417,13 +421,13 @@ function Ledger({ n, onGo }: { n: NumberLedger; onGo: (file: string, line: numbe
       <h3>
         Numbers{" "}
         <span className="muted small">
-          {n.counted.before} in the LaTeX sources where the branch started, {n.counted.after} on the branch
+          {n.counted.before} in the LaTeX sources {before}, {n.counted.after} {after}
         </span>
       </h3>
       {n.clean && <div className="badge ok">no number changed, lost or added</div>}
       {n.lost.length > 0 && (
         <>
-          <div><strong className="num-gone">Lost: {n.lost.length}</strong> <span className="muted small">(lines as they were where the branch started)</span></div>
+          <div><strong className="num-gone">Lost: {n.lost.length}</strong> <span className="muted small">(lines as they were {before})</span></div>
           <ul>
             {n.lost.map((e, i) => (
               <li key={`l${i}`}>
@@ -449,7 +453,7 @@ function Ledger({ n, onGo }: { n: NumberLedger; onGo: (file: string, line: numbe
       )}
       {n.added.length > 0 && (
         <details>
-          <summary><strong className="num-new">New: {n.added.length}</strong> <span className="muted small">(lines on the branch)</span></summary>
+          <summary><strong className="num-new">New: {n.added.length}</strong> <span className="muted small">(lines {after})</span></summary>
           <ul>
             {n.added.map((e, i) => (
               <li key={`a${i}`}>

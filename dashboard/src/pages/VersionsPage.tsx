@@ -58,7 +58,13 @@ export default function VersionsPage() {
       setRemote(r);
       if (what === "set") setRemoteUrl("");
       if (what === "pull" && r.pulled) await ed.openProject(name); // files and file list may have changed
-      if (what === "pull") ed.say(r.pulled ? `Pulled ${r.pulled} version${r.pulled === 1 ? "" : "s"}` : "Already up to date");
+      if (what === "pull")
+        ed.say(
+          r.pulled
+            ? `Pulled ${r.pulled} version${r.pulled === 1 ? "" : "s"}` +
+                (r.digest ? `: a digest of what came in is under Review → Changes on main` : "")
+            : "Already up to date",
+        );
       if (what === "push") ed.say("Pushed");
       if (r.error) ed.say(r.error);
     } catch (e) {

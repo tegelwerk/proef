@@ -5,6 +5,7 @@ import WritePage from "./pages/WritePage";
 import ReviewPage from "./pages/ReviewPage";
 import PassesPage from "./pages/PassesPage";
 import IncomingPage from "./pages/IncomingPage";
+import MainPage from "./pages/MainPage";
 import VersionsPage from "./pages/VersionsPage";
 import { PaperModelCalls, PaperSent, PaperSettings, PaperStyle, PaperSummaries } from "./pages/PaperPage";
 import SettingsPage from "./pages/SettingsPage";
@@ -23,6 +24,7 @@ const routes: RouteItem[] = [
       { path: "compile", label: "Compile fixes", element: <ReviewPage lane="compile" /> },
       { path: "passes", label: "Full-paper passes", element: <PassesPage /> },
       { path: "incoming", label: "Incoming reviews", element: <IncomingPage /> },
+      { path: "main", label: "Changes on main", element: <MainPage /> },
     ],
   },
   { path: "/versions", label: "Versions", element: <VersionsPage /> },

@@ -84,6 +84,7 @@ def _git(
         cwd=root,
         capture_output=True,
         text=True,
+        errors="replace",  # a file git takes for text may not be UTF-8 (an image, a Latin-1 .bib)
         input=input_text,
         check=check,
         timeout=timeout,
@@ -353,7 +354,15 @@ class Project:
                 " or undo the clashing edit here and pull again."
             )
         pulled = int(_git(self.root, "rev-list", "--count", f"{before}..HEAD").stdout.strip() or 0)
-        return {**self.remote(), "pulled": pulled}
+        out = {**self.remote(), "pulled": pulled, "digest": None}
+        if pulled:
+            from . import digest  # what came in, summarised; nothing is gated
+
+            after = _git(self.root, "rev-parse", "HEAD").stdout.strip()
+            d = digest.make(self, before, after, "pull")
+            if d:
+                out["digest"] = {"id": d["id"], "counts": d["counts"], "authors": d["authors"]}
+        return out
 
     # ---- annotations and proposals ---------------------------------------------
 

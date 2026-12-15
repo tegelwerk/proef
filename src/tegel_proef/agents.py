@@ -22,7 +22,7 @@ from typing import Any
 
 from .projects import Project
 
-VERSION = 3
+VERSION = 4
 BEGIN = f"<!-- proef:agents v{VERSION} begin (written by proef; edit outside these markers) -->"
 END = "<!-- proef:agents end -->"
 _BLOCK = re.compile(r"<!-- proef:agents v(\d+) begin.*?-->.*?<!-- proef:agents end -->", re.S)
@@ -42,13 +42,13 @@ This repository holds a scientific paper, edited with proef. You may be asked to
 
 ## 1. Work on a branch, never on main
 
-- Start from the newest `main`: `git fetch origin && git switch -c review/<YYYY-MM-DD>-<topic> origin/main`. The topic is a word or two: `consistency`, `mock-review`, `section-3`.
+- Start from the newest `main`: `git fetch origin && git switch -c review/<YYYY-MM-DD-HHMM>-<topic> origin/main`, with the date and the 24-hour local time the session starts (for example `review/2026-12-15-1430-figure3`), so that branches sorted by name are sorted by time. The topic is a word or two: `consistency`, `mock-review`, `section-3`.
 - Commit and push only that branch: `git push -u origin review/<...>`.
 - Never commit to `main`, never merge, never force-push, never rewrite history that is already pushed. Opening a pull request is fine, merging it is not.
 
 ## 2. Leave a review folder
 
-Everything about the session goes in `reviews/<id>/`, where `<id>` is the branch name without `review/` (for example `reviews/2026-12-14-consistency/`):
+Everything about the session goes in `reviews/<id>/`, where `<id>` is the branch name without `review/` (for example `reviews/2026-12-15-1430-figure3/`):
 
 **`meta.json`**, written first and completed at the end:
 

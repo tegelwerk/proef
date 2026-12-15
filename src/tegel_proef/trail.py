@@ -54,6 +54,7 @@ SPECS = {
     "llm": "proef-llm-call",
     "passes": "proef-pass",  # whole-paper passes: the prompt, the report, the action items ticked
     "reviews": "proef-review",  # outside sessions: meta, findings, receipts and checks, transcript, decisions
+    "digests": "proef-digest",  # changes that arrived on main from elsewhere, summarised, and who read them
 }
 KINDS = tuple(SPECS)
 RETRY_S = 30.0
@@ -303,6 +304,14 @@ def _local(root: Path, kind: str) -> list[dict[str, Any]]:
                 rec["commits"] = [{k: v for k, v in c.items() if k != "diff"} for c in r["commits"]]
                 out_r.append(rec)
         return out_r
+    if kind == "digests":
+        out_d: list[dict[str, Any]] = []
+        for f in sorted((d / "digests").glob("*.json")):
+            with contextlib.suppress(Exception):
+                rec = json.loads(f.read_text())
+                rec["commits"] = [{k: v for k, v in c.items() if k != "diff"} for c in rec.get("commits", [])]
+                out_d.append(rec)
+        return out_d
     if kind == "passes":
         out: list[dict[str, Any]] = []
         for f in sorted((d / "passes").glob("*.json")):

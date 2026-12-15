@@ -228,6 +228,9 @@ def build(p: Project, tiled_uri: str | None = None, tiled_api_key: str | None = 
     for kind in ("annotations", "proposals", "llm", "passes", "reviews"):
         rec[kind] = {**remote.get(kind, {}), **local.get(kind, {})}  # this machine's copy wins
     folders = _review_folders(p)
+    from . import digest as dg
+
+    digests = dg.covering(p)  # commits made outside proef that a digest of changes on main listed
     schema = _sha256(MAPPING)
     g: dict[str, dict[str, Any]] = {}
 
@@ -373,12 +376,22 @@ def build(p: Project, tiled_uri: str | None = None, tiled_api_key: str | None = 
             row["why"] = "the editor's own files only (.proef/)"
 
         if kind in GAP_WHY and kind != "start":
+            seen = digests.get(c["sha"])
+            why_gap = GAP_WHY[kind]
+            if seen:  # made outside proef, but listed in a digest of changes on main (and maybe read)
+                rd = seen.get("read")
+                why_gap += (
+                    f"; listed in digest {seen['digest']}"
+                    + (", summarised" if seen.get("summarised") else "")
+                    + (f", read by {rd['by']}" if rd else ", not marked read")
+                )
+                row["digest"] = seen
             evidence.append(add({"@id": _id("evi", "gap", c["sha"][:12]), "@type": "prov:Entity", "plan": p_author,
                                  "result": "absent", "agent": made_by,
                                  "summary": f"searched the commit trailers, proposals and reviews for a reason for commit "
-                                            f"{c['sha'][:12]} ({c['subject'][:80]}) and found none: {GAP_WHY[kind]}"}))  # fmt: skip
-            gaps.append({"commit": c["sha"], "time": c["time"], "subject": c["subject"], "by": made_by, "why": GAP_WHY[kind],
-                         "files": c["files"]})  # fmt: skip
+                                            f"{c['sha'][:12]} ({c['subject'][:80]}) and found none: {why_gap}"}))  # fmt: skip
+            gaps.append({"commit": c["sha"], "time": c["time"], "subject": c["subject"], "by": made_by, "why": why_gap,
+                         "files": c["files"], "digest": seen})  # fmt: skip
 
         add({"@id": version(c["sha"]), "@type": "prov:Entity", "plan": which_plan, "how": "derived",
              "rationale": (c["message"] or "no message")[:4000], "agent": made_by,

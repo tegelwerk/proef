@@ -326,3 +326,10 @@ table.rules select { padding: 2px 4px; border: 1px solid var(--rule); border-rad
 .warn { color: #a35f00; margin: 4px 0; }
 button.link.danger { color: #b3261e; }
 .actions button.link, .review-bar button.link { border: none; background: none; padding: 0 4px; }
+
+/* finished reviews: acted on, shown greyed so it is clear what is old */
+.pass-list li.done { opacity: 0.5; }
+.pass-list li.done.active { opacity: 0.8; }
+.review-done > *:not(.review-result):not(.review-bar) { opacity: 0.55; filter: grayscale(0.6); }
+.passes-side input { width: 100%; margin: 4px 0; padding: 3px 6px; border: 1px solid var(--rule); border-radius: 6px; }
+.passes-side .small button { padding: 3px 10px; border: 1px solid var(--rule); border-radius: 6px; background: white; cursor: pointer; }

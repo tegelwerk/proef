@@ -266,7 +266,7 @@ def _jsonl(text: str | None) -> list[dict[str, Any]]:
 
 def listing(p: Project) -> list[dict[str, Any]]:
     out = []
-    for rid, ref in sorted(_refs(p).items(), reverse=True):
+    for rid, ref in _refs(p).items():
         meta = _loads(_show(p, ref, f"reviews/{rid}/meta.json"), {})
         st = _state(p, rid)
         base = _out(p, "merge-base", "HEAD", ref).strip()
@@ -282,8 +282,11 @@ def listing(p: Project) -> list[dict[str, Any]]:
                 "decided": len([s for s in shas if s in st["decisions"]]),
                 "open": len([s for s in shas if s not in st["decisions"]]),
                 "finished": st.get("finished"),
+                "time": _out(p, "log", "-1", "--format=%cI", ref).strip(),  # the branch's last commit
             }
         )
+    # newest first: by the branch's last commit, then by name (review/<date>-<time>-<topic>)
+    out.sort(key=lambda r: (r["time"], r["id"]), reverse=True)
     return out
 
 
