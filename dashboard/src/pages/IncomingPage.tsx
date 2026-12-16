@@ -62,8 +62,15 @@ export default function IncomingPage() {
   if (!ed.project) return <div className="empty">No project open.</div>;
 
   // a change taken from a review rewrites files: save typing first, reload the open file after
+  // an error from an action on one change is shown on that change, where the click was
+  const [cardErr, setCardErr] = useState<Record<string, string>>({});
   const act = async (label: string, fn: () => Promise<ReviewView>, touchesPaper = false) => {
     setErr(null);
+    setCardErr((m) => {
+      const x = { ...m };
+      delete x[label];
+      return x;
+    });
     if (touchesPaper && ed.dirty && !(await ed.save())) return;
     setBusy(label);
     try {
@@ -74,7 +81,11 @@ export default function IncomingPage() {
         if (ed.path) await ed.openFile(ed.path).catch(() => {});
       }
     } catch (e) {
-      setErr((e as Error).message);
+      const msg = (e as Error).message;
+      if (open?.commits.some((c) => c.sha === label)) {
+        setCardErr((m) => ({ ...m, [label]: msg }));
+        document.getElementById(`change-${label}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else setErr(msg);
     } finally {
       setBusy(null);
     }
@@ -112,7 +123,9 @@ export default function IncomingPage() {
               setWhy={setWhy}
               statement={statement}
               setStatement={setStatement}
-              onTake={(c, ok) => act(c.sha, () => api.takeChange(name, open.id, c.sha, ok), true)}
+              onTake={(c, ok, withEarlier) => act(c.sha, () => api.takeChange(name, open.id, c.sha, ok, withEarlier), true)}
+              onAlready={(c) => act(c.sha, () => api.alreadyChange(name, open.id, c.sha))}
+              cardErr={cardErr}
               onLeave={(c) => act(c.sha, () => api.leaveChange(name, open.id, c.sha, why[c.sha] || ""))}
               onUndecide={(c) => act(c.sha, () => api.undecideChange(name, open.id, c.sha))}
               onFinish={(leaveOpen) => act("finish", () => api.finishReview(name, open.id, statement, leaveOpen), true)}
@@ -147,7 +160,7 @@ export default function IncomingPage() {
 
 function ReviewDetail({
   r, busy, why, setWhy, statement, setStatement, onTake, onLeave, onUndecide, onFinish, onTakeAll, onLeaveAll, onReopen,
-  onFollowUp, onOpenReview, onGo,
+  onFollowUp, onOpenReview, onGo, cardErr, onAlready,
 }: {
   r: ReviewView;
   busy: string | null;
@@ -155,7 +168,9 @@ function ReviewDetail({
   setWhy: (f: (w: Record<string, string>) => Record<string, string>) => void;
   statement: string;
   setStatement: (s: string) => void;
-  onTake: (c: ReviewChange, numbersChecked: boolean) => void;
+  onTake: (c: ReviewChange, numbersChecked: boolean, withEarlier?: boolean) => void;
+  onAlready: (c: ReviewChange) => void;
+  cardErr: Record<string, string>;
   onLeave: (c: ReviewChange) => void;
   onUndecide: (c: ReviewChange) => void;
   onFinish: (leaveOpen: boolean) => void;
@@ -283,16 +298,38 @@ function ReviewDetail({
               <>
                 <input placeholder="why leave it (optional)" value={why[c.sha] || ""} onChange={(e) => setWhy((w) => ({ ...w, [c.sha]: e.target.value }))} />
                 <button onClick={() => onLeave(c)} disabled={!!busy}>Leave</button>
-                <button className="primary" onClick={() => onTake(c, checked.has(c.sha))}
+                {(c.in_paper || c.superseded_by) && (
+                  <button className="primary" onClick={() => onAlready(c)} disabled={!!busy}
+                    title="record it as in the paper: nothing is applied">
+                    Mark as in the paper
+                  </button>
+                )}
+                {!c.in_paper && !c.superseded_by && (<>
+                <button className={c.needs.length ? "" : "primary"} onClick={() => onTake(c, checked.has(c.sha))}
                   disabled={!!busy || (needsNumbers(c.numbers) && !checked.has(c.sha))}
                   title={needsNumbers(c.numbers) && !checked.has(c.sha) ? "this change alters numbers: tick “numbers checked” first" : undefined}>
-                  {busy === c.sha ? "Taking…" : "Take"}
+                  {busy === c.sha ? "Taking…" : c.needs.length ? "Take alone" : "Take"}
                 </button>
+                {c.needs.length > 0 && (
+                  <button className="primary" onClick={() => onTake(c, checked.has(c.sha), true)} disabled={!!busy}
+                    title="one commit with this change and the earlier ones it builds on: the branch's final text">
+                    Take with the {c.needs.length} earlier
+                  </button>
+                )}
+                </>)}
               </>
             )}
-            {c.decision?.decision === "taken" && (
+            {c.decision?.decision === "taken" && c.decision.already && (
               <span className="badge ok">
-                taken as {c.decision.landed_as?.slice(0, 8)}{c.decision.numbers_confirmed ? " · numbers confirmed" : ""}
+                in the paper already{c.decision.superseded_by ? ` (overwritten by ${c.decision.superseded_by.slice(0, 8)})` : ""}
+              </span>
+            )}
+            {c.decision?.decision === "taken" && !c.decision.already && (
+              <span className="badge ok">
+                taken as {c.decision.landed_as?.slice(0, 8)}
+                {c.decision.with ? ` with ${c.decision.with.slice(0, 8)}` : ""}
+                {c.decision.together_with ? ` with ${c.decision.together_with.length} earlier` : ""}
+                {c.decision.numbers_confirmed ? " · numbers confirmed" : ""}
               </span>
             )}
             {c.decision?.decision === "left" && (
@@ -302,6 +339,46 @@ function ReviewDetail({
               </>
             )}
           </div>
+          {cardErr[c.sha] && (
+            <div className="error card-error">
+              {cardErr[c.sha]}
+              {/touches numbers/.test(cardErr[c.sha]) && (
+                <div>
+                  <button className="primary" disabled={!!busy}
+                    onClick={() => onTake(c, true, /written on top of|together/.test(cardErr[c.sha]) || c.needs.length > 0)}>
+                    I checked these numbers: take
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {!c.decision && c.in_paper && (
+            <div className="small needs">The paper already has this change (taken before, or made on main): nothing to take.</div>
+          )}
+          {!c.decision && c.superseded_by && (
+            <div className="small needs">
+              Overwritten later by <button className="link" onClick={() => goTo(c.superseded_by!)}>{c.superseded_by.slice(0, 8)}</button>,
+              which the paper has: this intermediate version does not apply, and there is nothing to take.
+            </div>
+          )}
+          {!c.decision && !c.applies && !c.superseded_by && !c.in_paper && (
+            <div className="small needs">
+              The paper's text of these files has changed since the review was written: this change does not apply as it stands.
+            </div>
+          )}
+          {!c.decision && c.needs.length > 0 && (
+            <div className="small needs">
+              Written on top of {c.needs.length} earlier change{c.needs.length > 1 ? "s" : ""} the paper does not have:{" "}
+              {c.needs.map((e, i) => (
+                <span key={e.sha}>
+                  {i > 0 ? ", " : ""}
+                  <button className="link" onClick={() => goTo(e.sha)}>{e.sha.slice(0, 8)}</button>
+                  <span className="muted"> ({e.decision || "open"})</span>
+                </span>
+              ))}
+              . Taken alone it may not apply; “Take with the {c.needs.length} earlier” brings the branch's final text.
+            </div>
+          )}
           {c.builds_on.length > 0 && (
             <div className="small builds-on">
               builds on{" "}

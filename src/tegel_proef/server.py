@@ -914,9 +914,12 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         return review_call(rv.get, project(name), rid)
 
     @app.post("/projects/{name}/reviews/{rid}/changes/{sha}/take", dependencies=[Depends(auth)])
-    def reviews_take(name: str, rid: str, sha: str, confirm_numbers: bool = False) -> dict[str, Any]:
+    def reviews_take(
+        name: str, rid: str, sha: str, confirm_numbers: bool = False, with_earlier: bool = False
+    ) -> dict[str, Any]:
+        """Take one change; with_earlier: together with the earlier changes it builds on."""
         p = project(name)
-        out = review_call(rv.accept, p, rid, sha, confirm_numbers)
+        out = review_call(rv.accept, p, rid, sha, confirm_numbers, with_earlier)
         refresh_summaries(p)
         return out
 
@@ -934,6 +937,11 @@ def create_app(settings: Settings | None = None, llm: MockLLM | RouterLLM | None
         out = review_call(rv.finish, p, rid, body.statement, body.leave_open)
         refresh_summaries(p)
         return out
+
+    @app.post("/projects/{name}/reviews/{rid}/changes/{sha}/already", dependencies=[Depends(auth)])
+    def reviews_already(name: str, rid: str, sha: str) -> dict[str, Any]:
+        """Record a change the paper already has (or that a later change it has overwrote)."""
+        return review_call(rv.already, project(name), rid, sha)
 
     @app.post("/projects/{name}/reviews/{rid}/take-remaining", dependencies=[Depends(auth)])
     def reviews_take_remaining(name: str, rid: str, confirm_numbers: bool = False) -> dict[str, Any]:

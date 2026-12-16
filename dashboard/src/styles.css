@@ -333,3 +333,6 @@ button.link.danger { color: #b3261e; }
 .review-done > *:not(.review-result):not(.review-bar) { opacity: 0.55; filter: grayscale(0.6); }
 .passes-side input { width: 100%; margin: 4px 0; padding: 3px 6px; border: 1px solid var(--rule); border-radius: 6px; }
 .passes-side .small button { padding: 3px 10px; border: 1px solid var(--rule); border-radius: 6px; background: white; cursor: pointer; }
+.needs { margin: 2px 0 4px; color: #a35f00; }
+.card-error { margin: 4px 0; }
+.card-error button { margin-top: 4px; }

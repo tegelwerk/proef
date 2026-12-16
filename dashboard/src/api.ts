@@ -221,10 +221,24 @@ export type ReviewChange = {
   finding: string | null;
   author_decision: string | null;
   diff: string;
-  decision: { decision: "taken" | "left"; landed_as?: string; why?: string; numbers_confirmed?: NumberChange } | null;
+  decision: {
+    decision: "taken" | "left";
+    landed_as?: string;
+    why?: string;
+    numbers_confirmed?: NumberChange;
+    with?: string; // taken as part of this later change
+    already?: boolean; // nothing applied: the paper had it
+    superseded_by?: string | null;
+    together_with?: string[]; // taken together with these earlier changes
+    was?: string;
+  } | null;
   numbers: NumberChange | null;
   changes: FileChange[]; // the files it changes (review folder left out)
   builds_on: { sha: string; files: string[] }[]; // earlier changes on the branch to the same files: this one follows them
+  needs: { sha: string; subject: string; decision: "left" | null }[]; // of those, the ones the paper does not have
+  in_paper: boolean; // the paper already holds what it makes
+  superseded_by: string | null; // overwritten later by this change, which the paper has
+  applies: boolean;
   finding_part: { n: number; of: number } | null; // its place among the changes under one finding
 };
 export type ReviewView = {
@@ -401,9 +415,11 @@ export const api = {
   reviews: (name: string, fetch = false) =>
     call<{ fetch_error: string | null; reviews: ReviewRow[] }>("GET", `${P(name)}/reviews${fetch ? "?fetch=true" : ""}`),
   review: (name: string, id: string) => call<ReviewView>("GET", `${P(name)}/reviews/${encodeURIComponent(id)}`),
-  takeChange: (name: string, id: string, sha: string, confirmNumbers = false) =>
-    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/take`, undefined,
-      confirmNumbers ? { confirm_numbers: "true" } : undefined),
+  takeChange: (name: string, id: string, sha: string, confirmNumbers = false, withEarlier = false) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/take`, undefined, {
+      ...(confirmNumbers ? { confirm_numbers: "true" } : {}),
+      ...(withEarlier ? { with_earlier: "true" } : {}),
+    }),
   numbers: (name: string, old = "HEAD", neu?: string) =>
     call<NumberLedger>("GET", `${P(name)}/numbers`, undefined, { old, ...(neu ? { new: neu } : {}) }),
   leaveChange: (name: string, id: string, sha: string, why: string) =>
@@ -425,6 +441,8 @@ export const api = {
     });
     return r.ok ? URL.createObjectURL(await r.blob()) : null;
   },
+  alreadyChange: (name: string, id: string, sha: string) =>
+    call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/changes/${sha}/already`),
   takeRemaining: (name: string, id: string) =>
     call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/take-remaining`),
   reopenReview: (name: string, id: string) => call<ReviewView>("POST", `${P(name)}/reviews/${encodeURIComponent(id)}/reopen`),

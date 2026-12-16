@@ -21,6 +21,7 @@ whole review goes to the Tiled edit trail (kind "reviews").
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -211,6 +212,121 @@ def _relate(commits: list[dict[str, Any]]) -> None:
             c["finding_part"] = {"n": i, "of": len(group)} if len(group) > 1 else None
 
 
+def chain(commits: list[dict[str, Any]], sha: str, decisions: dict[str, Any]) -> list[dict[str, Any]]:
+    """The earlier changes on the branch that a change needs and the paper does not have:
+    every change before it, not taken, that touches one of its files, and so on for
+    theirs. Taken together, in branch order, they and the change make the branch's
+    text of those files. Empty when the change stands on what the paper has."""
+    paper = [c for c in commits if c["kind"] == "paper"]
+    idx = next((i for i, c in enumerate(paper) if c["sha"] == sha), None)
+    if idx is None:
+        return []
+    files = {f["path"] for f in paper[idx]["changes"]}
+    need: dict[str, dict[str, Any]] = {}
+    grew = True
+    while grew:
+        grew = False
+        for c in paper[:idx]:
+            if c["sha"] in need or (decisions.get(c["sha"]) or {}).get("decision") == "taken":
+                continue
+            mine = {f["path"] for f in c["changes"]}
+            if mine & files:
+                need[c["sha"]] = c
+                files |= mine
+                grew = True
+    return [c for c in paper[:idx] if c["sha"] in need]
+
+
+def _paper_paths(c: dict[str, Any], rid: str) -> list[str]:
+    return [f for f in c["files"] if not f.startswith(f"reviews/{rid}/")]
+
+
+def in_paper(p: Project, c: dict[str, Any], rid: str) -> bool:
+    """Whether the paper already holds what this change makes (its change undoes cleanly
+    on HEAD): taken before, or made on main by someone else."""
+    diff = _out(p, "diff", "--binary", f"{c['sha']}^", c["sha"], "--", *_paper_paths(c, rid))
+    if not diff:
+        return True
+    r = subprocess.run(["git", "apply", "--reverse", "--check", "-"], cwd=p.root, input=diff.encode(),
+                       capture_output=True, timeout=60)  # fmt: skip
+    return r.returncode == 0
+
+
+def _applies(p: Project, seq: list[dict[str, Any]], rid: str) -> tuple[bool, str]:
+    """Whether these changes, each its own diff, in this order, apply to the paper as it
+    is (HEAD). Tried in a scratch index: the files and the real index are not touched."""
+    tmp = p.root / META / f"scratch-index-{os.getpid()}"
+    env = {**os.environ, "GIT_INDEX_FILE": str(tmp)}
+    try:
+        subprocess.run(["git", "read-tree", "HEAD"], cwd=p.root, env=env, capture_output=True, check=True, timeout=60)
+        for c in seq:
+            diff = _out(p, "diff", "--binary", f"{c['sha']}^", c["sha"], "--", *_paper_paths(c, rid))
+            if not diff:
+                continue
+            r = subprocess.run(
+                ["git", "apply", "--3way", "--cached", "-"], cwd=p.root, env=env, input=diff.encode(),
+                capture_output=True, timeout=60,
+            )  # fmt: skip
+            if r.returncode != 0:
+                return False, r.stderr.decode(errors="replace")
+        return True, ""
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+_NEEDS_CACHE: dict[tuple[str, ...], list[str] | None] = {}
+
+
+def needs(
+    p: Project, commits: list[dict[str, Any]], sha: str, decisions: dict[str, Any], rid: str
+) -> list[dict[str, Any]] | None:
+    """The fewest earlier changes, not in the paper, without which this change does not
+    apply: [] when it applies alone; None when it does not apply even with all of them
+    (the paper itself moved on). Found by trying, in a scratch index."""
+    cands = chain(commits, sha, decisions)
+    if not cands:
+        return []
+    head = _out(p, "rev-parse", "HEAD").strip()
+    taken = sorted(k for k, v in decisions.items() if v.get("decision") == "taken")
+    key = (head, sha, *taken)
+    if key not in _NEEDS_CACHE:
+        me = next(c for c in commits if c["sha"] == sha)
+        order = {c["sha"]: i for i, c in enumerate(commits)}
+        ok, _ = _applies(p, [me], rid)
+        found: list[str] | None = []
+        if not ok:
+            chosen: list[dict[str, Any]] = []
+            for c in reversed(cands):  # nearest first
+                chosen.append(c)
+                seq = sorted(chosen, key=lambda x: order[x["sha"]])
+                if _applies(p, [*seq, me], rid)[0]:
+                    # drop any that turn out not to be needed
+                    for x in list(seq):
+                        trial = [y for y in seq if y is not x]
+                        if _applies(p, [*trial, me], rid)[0]:
+                            seq = trial
+                    found = [x["sha"] for x in seq]
+                    break
+            else:
+                found = None
+        if len(_NEEDS_CACHE) > 2000:
+            _NEEDS_CACHE.clear()
+        _NEEDS_CACHE[key] = found
+    got = _NEEDS_CACHE[key]
+    if got is None:
+        return None
+    by = {c["sha"]: c for c in commits}
+    return [by[x] for x in got]
+
+
+class NeedsEarlier(Conflict):
+    """A change does not apply alone: it builds on earlier changes the paper does not have."""
+
+    def __init__(self, msg: str, earlier: list[dict[str, Any]]) -> None:
+        super().__init__(msg)
+        self.earlier = earlier
+
+
 def _commits(p: Project, ref: str, base: str, rid: str) -> list[dict[str, Any]]:
     out = []
     for sha in _out(p, "rev-list", "--reverse", "--no-merges", f"{base}..{ref}").split():
@@ -312,6 +428,58 @@ def get(p: Project, rid: str) -> dict[str, Any]:
     commits = _commits(p, ref, _out(p, "merge-base", "HEAD", ref).strip() or base, rid)
     for c in commits:
         c["decision"] = st["decisions"].get(c["sha"])
+    for c in commits:
+        c["needs"] = []
+        c["applies"] = True
+        c["in_paper"] = False
+        if c["kind"] == "paper" and not c["decision"]:
+            c["in_paper"] = in_paper(p, c, rid)  # the paper has it already: nothing to take
+        if c["kind"] == "paper" and not c["decision"] and c["builds_on"] and not c["in_paper"]:
+            # the earlier changes (open or left) without which it does not apply
+            got = needs(p, commits, c["sha"], st["decisions"], rid)
+            if got is None:
+                c["applies"] = False  # not even with them: the paper moved on
+            else:
+                c["needs"] = [
+                    {"sha": e["sha"], "subject": e["subject"], "decision": (e["decision"] or {}).get("decision")}
+                    for e in got
+                ]
+    # an open change that does not apply, overwritten later by a change the paper has
+    # (taken, or there already): its text is superseded, nothing to take
+    later: dict[str, set[str]] = {}
+    for c in commits:
+        for b in c.get("builds_on") or []:
+            later.setdefault(b["sha"], set()).add(c["sha"])
+    by_sha = {c["sha"]: c for c in commits}
+
+    def has(x: dict[str, Any]) -> bool:
+        return bool(x.get("in_paper")) or (x.get("decision") or {}).get("decision") == "taken"
+
+    for c in commits:
+        c["superseded_by"] = None
+        if c["kind"] != "paper" or c["decision"] or c["in_paper"]:
+            continue
+        if c["applies"] and not c["needs"] and _applies(p, [c], rid)[0]:
+            continue
+        seen: set[str] = set()
+        todo = list(later.get(c["sha"], ()))
+        while todo:
+            x = todo.pop(0)
+            if x not in seen:
+                seen.add(x)
+                todo += list(later.get(x, ()))
+        mine = {f["path"] for f in c["changes"]}
+        found = [by_sha[x] for x in seen if has(by_sha[x])]
+        if found:
+            # the one sharing most of its files (an image counts double), then the earliest
+            order = {x["sha"]: i for i, x in enumerate(commits)}
+
+            def score(x: dict[str, Any], mine: set[str] = mine, order: dict[str, int] = order) -> tuple[int, int]:
+                shared = [f for f in x["changes"] if f["path"] in mine]
+                return (-sum(2 if f["image"] else 1 for f in shared), order[x["sha"]])
+
+            c["superseded_by"] = min(found, key=score)["sha"]
+            c["applies"] = False
     paper = [c for c in commits if c["kind"] == "paper"]
     open_ = [{"sha": c["sha"], "subject": c["subject"], "finding": c["finding"]} for c in paper if not c["decision"]]
     problems = []
@@ -436,43 +604,95 @@ def _who(p: Project) -> str:
     return f"{name} <{mail}>" if mail else name
 
 
-def accept(p: Project, rid: str, sha: str, confirm_numbers: bool = False) -> dict[str, Any]:
+def accept(p: Project, rid: str, sha: str, confirm_numbers: bool = False, with_earlier: bool = False) -> dict[str, Any]:
     """Apply one commit of the review on the current branch, keeping its origin. A
-    change that adds, removes or alters a number, or changes data or code files,
-    needs ``confirm_numbers``."""
+    change that adds, removes or alters a number needs ``confirm_numbers``.
+
+    A change written on top of earlier changes to the same lines does not apply to a
+    paper that lacks them; that is refused with NeedsEarlier, naming them. With
+    ``with_earlier`` the change is taken together with every earlier change it builds
+    on that the paper does not have (open or left): one commit that brings the
+    branch's text of those files, with each change named, and each recorded as taken."""
     ref = _ref(p, rid)
     st = _state(p, rid)
     if st.get("finished"):
         raise ProjectError("this review is finished")
-    if sha in st["decisions"]:
-        raise ProjectError("already decided")
+    if sha in st["decisions"] and st["decisions"][sha].get("decision") == "taken":
+        raise ProjectError("already taken")
+    if sha in st["decisions"] and not with_earlier:
+        raise ProjectError("already decided: take back the decision first")
     base = _out(p, "merge-base", "HEAD", ref).strip()
-    c = next((c for c in _commits(p, ref, base, rid) if c["sha"] == sha), None)
+    commits = _commits(p, ref, base, rid)
+    c = next((c for c in commits if c["sha"] == sha), None)
     if c is None or c["kind"] != "paper":
         raise ProjectError("not a change to the paper on this review branch")
-    n = c["numbers"] or {}
+    if in_paper(p, c, rid):
+        raise ProjectError("the paper already has this change: nothing to take. Mark it as in the paper, or leave it.")
+    earlier: list[dict[str, Any]] = []
+    if with_earlier:
+        got = needs(p, commits, sha, st["decisions"], rid)
+        if got is None:
+            raise Conflict(
+                "the paper's text of these files has changed since the review was written: this change does not "
+                "apply, even with the earlier changes of the review"
+            )
+        earlier = got
+    group = [*earlier, c]
+    n = nb.merge([x["numbers"] or {"removed": [], "added": []} for x in group]) if earlier else (c["numbers"] or {})
     guarded = bool(n.get("changed"))
     if guarded and not confirm_numbers:
         raise NumbersUnconfirmed(f"this change touches numbers ({nb.summary(n)}): confirm them before taking it")
     p.commit("Save point before taking a review change")
-    paths = [f for f in c["files"] if not f.startswith(f"reviews/{rid}/")]
-    diff = _out(p, "diff", "--binary", f"{sha}^", sha, "--", *paths)
-    r = _git(p.root, "apply", "--3way", "--index", "-", input_text=diff) if diff else None
-    if r is not None and r.returncode != 0:
+    for x in group:  # each change its own diff, in branch order
+        diff = _out(p, "diff", "--binary", f"{x['sha']}^", x["sha"], "--", *_paper_paths(x, rid))
+        r = _git(p.root, "apply", "--3way", "--index", "-", input_text=diff) if diff else None
+        if r is None or r.returncode == 0:
+            continue
         _git(p.root, "reset", "-q", "--hard", "HEAD")
-        raise Conflict(f"this change no longer applies (the lines moved on since the review): {r.stderr.strip()[:300]}")
+        found = needs(p, commits, sha, st["decisions"], rid) if not with_earlier else None
+        if found:
+            names = "; ".join(f"{e['sha'][:8]} {e['subject']}" for e in found)
+            raise NeedsEarlier(
+                f"this change was written on top of {len(found)} earlier change{'s' if len(found) > 1 else ''} "
+                f"to the same lines that the paper does not have ({names}). "
+                "Take it together with them to get the branch's final text.",
+                found,
+            )
+        raise Conflict(
+            "the paper's text of these files has changed since the review was written, so this change no longer "
+            f"applies as it stands: {r.stderr.strip()[:300]}"
+        )
     msg = c["message"].rstrip()
-    add = [f"Review-Commit: {sha}", f"Review-Branch: {PREFIX}{rid}", f"Accepted-By: {_who(p)}"]
+    if earlier:
+        listed = "\n".join(f"  {e['sha'][:8]} {e['subject']}" for e in earlier)
+        head, _, rest = msg.partition("\n")
+        msg = (
+            head
+            + f"\n\nTaken together with the earlier changes it builds on:\n{listed}\n"
+            + (rest and "\n" + rest.strip())
+        )
+        msg = msg.rstrip()
+    add = [f"Review-Commit: {x['sha']}" for x in group]
+    add += [f"Review-Branch: {PREFIX}{rid}", f"Accepted-By: {_who(p)}"]
     if guarded:
         add.append(f"Numbers-Confirmed: {nb.summary(n)} by {_who(p)}")
-    msg += ("\n" if c["trailers"] else "\n\n") + "\n".join(add)
+    msg += ("\n" if c["trailers"] and not earlier else "\n\n") + "\n".join(add)
     r2 = _git(p.root, "commit", "-q", "--author", c["author"], "-m", msg)
     if r2.returncode != 0:
-        raise ProjectError(r2.stderr.strip() or "nothing to commit: the paper already has this change")
+        _git(p.root, "reset", "-q", "--hard", "HEAD")
+        raise ProjectError("the paper already has this change: nothing to take (mark it left, or it is in already)")
     new = _out(p, "rev-parse", "HEAD").strip()
-    st["decisions"][sha] = {"decision": "taken", "at": time.time(), "landed_as": new, "by": _who(p)}
+    for x in group:
+        prior = st["decisions"].get(x["sha"])
+        st["decisions"][x["sha"]] = {"decision": "taken", "at": time.time(), "landed_as": new, "by": _who(p)}
+        if x["sha"] != sha:
+            st["decisions"][x["sha"]]["with"] = sha  # taken as part of a later change
+            if prior:
+                st["decisions"][x["sha"]]["was"] = prior.get("decision")
     if guarded:
         st["decisions"][sha]["numbers_confirmed"] = {k: n.get(k) for k in ("removed", "added")}
+    if earlier:
+        st["decisions"][sha]["together_with"] = [x["sha"] for x in earlier]
     _save_state(p, rid, st)
     _record(p, rid)
     return get(p, rid)
@@ -596,12 +816,20 @@ def take_remaining(p: Project, rid: str, confirm_numbers: bool = False) -> dict[
         raise ProjectError("this review is finished")
     taken: list[str] = []
     stopped = None
+    flags = {c["sha"]: c for c in r["commits"]}
     for o in r["open"]:
         try:
-            accept(p, rid, o["sha"], confirm_numbers)
+            x = flags.get(o["sha"]) or {}
+            if x.get("in_paper") or x.get("superseded_by"):
+                already(p, rid, o["sha"])
+            else:
+                accept(p, rid, o["sha"], confirm_numbers)
             taken.append(o["sha"])
         except NumbersUnconfirmed as e:
             stopped = {"sha": o["sha"], "subject": o["subject"], "why": "numbers", "message": str(e)}
+            break
+        except NeedsEarlier as e:
+            stopped = {"sha": o["sha"], "subject": o["subject"], "why": "needs_earlier", "message": str(e)}
             break
         except Conflict as e:
             stopped = {"sha": o["sha"], "subject": o["subject"], "why": "conflict", "message": str(e)}
@@ -692,3 +920,31 @@ def follow_up(p: Project, rid: str) -> dict[str, Any]:
     out = get(p, new)
     out["skipped"] = skipped
     return out
+
+
+def already(p: Project, rid: str, sha: str) -> dict[str, Any]:
+    """Record a change as in the paper without taking it: the paper has its text already
+    (taken before, made on main), or a later change the paper has overwrote it."""
+    ref = _ref(p, rid)
+    st = _state(p, rid)
+    if st.get("finished"):
+        raise ProjectError("this review is finished")
+    r = get(p, rid)
+    c = next((c for c in r["commits"] if c["sha"] == sha and c["kind"] == "paper"), None)
+    if c is None:
+        raise ProjectError("not a change to the paper on this review branch")
+    if not (c.get("in_paper") or c.get("superseded_by")):
+        raise ProjectError("the paper does not have this change: take it or leave it")
+    st["decisions"][sha] = {
+        "decision": "taken",
+        "already": True,  # nothing applied: the paper had it
+        "superseded_by": c.get("superseded_by"),
+        "landed_as": None,
+        "at": time.time(),
+        "by": _who(p),
+        "head": _out(p, "rev-parse", "HEAD").strip(),
+    }
+    del ref
+    _save_state(p, rid, st)
+    _record(p, rid)
+    return get(p, rid)

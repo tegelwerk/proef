@@ -191,3 +191,147 @@ def test_finishing_with_open_changes_on_purpose_then_reopen_and_follow_up(app):
     assert [x["decision"] for x in rec["changes"]] == ["taken"] * 3 and rec["reopened"] == 1
     assert git(p.root, "log", "-1", "--format=%s").strip().endswith("took 3 of 3 changes (reopened)")
     assert (p.root / FIG).read_bytes() == png(160)
+
+
+# ---- the same lines rewritten several times on the branch ---------------------------------
+
+TXT = "sections/anatomy.tex"
+VERSIONS = [
+    "The figure shows panel a and b.",
+    "The figure shows panels a and b side by side.",
+    "Panels a and b sit side by side.",
+]
+
+
+@pytest.fixture()
+def rewrites(tmp_path: Path) -> tuple[TestClient, Any, list[str]]:
+    c = TestClient(create_app(Settings(projects=str(tmp_path / "projects"), router=None), llm=EditLLM()))  # type: ignore[arg-type]
+    c.post("/projects", json={"name": "paper", "template": "article"})
+    p = ProjectStore(tmp_path / "projects").get("paper")
+    f = p.root / TXT
+    f.write_text(f.read_text() + "\nThe figure shows panel a.\n")
+    p.commit("a sentence")
+    base = git(p.root, "rev-parse", "HEAD").strip()
+    git(p.root, "switch", "-q", "-c", f"review/{RID}", base)
+    folder = p.root / "reviews" / RID
+    folder.mkdir(parents=True)
+    (folder / "meta.json").write_text(json.dumps({"review": RID, "base_commit": base}))
+    git(p.root, *AGENT, "add", "reviews")
+    git(p.root, *AGENT, "commit", "-q", "-m", "Review folder")
+    shas = []
+    for i, line in enumerate(VERSIONS, 1):
+        lines = f.read_text().splitlines()
+        lines[-1] = line
+        f.write_text("\n".join(lines) + "\n")
+        git(p.root, *AGENT, "commit", "-q", "-am", f"Figure sentence, version {i}")
+        shas.append(git(p.root, "rev-parse", "HEAD").strip())
+    git(p.root, "switch", "-q", "-")
+    return c, p, shas
+
+
+def test_a_later_rewrite_says_what_it_needs_and_is_refused_alone_with_that_reason(rewrites):
+    c, p, s = rewrites
+    view = c.get(f"/projects/paper/reviews/{RID}").json()
+    needs = {x["sha"]: [n["sha"] for n in x["needs"]] for x in view["commits"] if x["kind"] == "paper"}
+    assert needs == {s[0]: [], s[1]: [s[0]], s[2]: [s[0], s[1]]}
+    r = c.post(url(s[2], "take"))
+    assert r.status_code == 409 and "written on top of 2 earlier changes" in r.json()["detail"]
+    assert "Take it together with them" in r.json()["detail"]
+    assert (p.root / TXT).read_text().rstrip().endswith("The figure shows panel a.")  # nothing changed
+
+
+def test_taking_the_last_rewrite_with_what_it_builds_on_lands_the_final_text(rewrites):
+    c, p, s = rewrites
+    r = c.post(url(s[2], "take"), params={"with_earlier": "true"})
+    assert r.status_code == 200, r.text
+    assert (p.root / TXT).read_text().rstrip().endswith(VERSIONS[-1])
+    dec = {x["sha"]: x["decision"] for x in r.json()["commits"] if x["kind"] == "paper"}
+    landed = dec[s[2]]["landed_as"]
+    assert all(dec[x]["decision"] == "taken" and dec[x]["landed_as"] == landed for x in s)
+    assert dec[s[0]]["with"] == s[2] and dec[s[2]]["together_with"] == [s[0], s[1]]
+    msg = git(p.root, "log", "-1", "--format=%B", landed)
+    assert "Taken together with the earlier changes it builds on:" in msg
+    assert [ln.split(": ")[1] for ln in msg.splitlines() if ln.startswith("Review-Commit: ")] == s
+    assert r.json()["open"] == [] and r.json()["branch_vs_main"] == []
+
+
+def test_a_left_earlier_rewrite_is_taken_too_when_the_author_takes_a_later_one_with_it(rewrites):
+    c, p, s = rewrites
+    assert c.post(url(s[0], "take")).status_code == 200
+    c.post(url(s[1], "leave"), json={"why": "wordy"})
+    view = c.get(f"/projects/paper/reviews/{RID}").json()
+    last = next(x for x in view["commits"] if x["sha"] == s[2])
+    assert last["needs"] == [{"sha": s[1], "subject": "Figure sentence, version 2", "decision": "left"}]
+    assert c.post(url(s[2], "take")).status_code == 409
+    r = c.post(url(s[2], "take"), params={"with_earlier": "true"}).json()
+    dec = {x["sha"]: x["decision"] for x in r["commits"] if x["kind"] == "paper"}
+    assert dec[s[1]]["decision"] == "taken" and dec[s[1]]["was"] == "left"
+    assert (p.root / TXT).read_text().rstrip().endswith(VERSIONS[-1])
+
+
+def test_take_all_remaining_still_takes_rewrites_one_by_one(rewrites):
+    c, p, s = rewrites
+    r = c.post(f"/projects/paper/reviews/{RID}/take-remaining").json()
+    assert r["took_now"] == s and r["stopped"] is None
+    assert (p.root / TXT).read_text().rstrip().endswith(VERSIONS[-1])
+
+
+def test_an_earlier_change_to_other_lines_of_the_same_file_is_not_needed(tmp_path: Path):
+    c = TestClient(create_app(Settings(projects=str(tmp_path / "projects"), router=None), llm=EditLLM()))  # type: ignore[arg-type]
+    c.post("/projects", json={"name": "paper", "template": "article"})
+    p = ProjectStore(tmp_path / "projects").get("paper")
+    f = p.root / TXT
+    body = f.read_text() + "\n" + "\n".join(f"Line {i} of the shared script." for i in range(30)) + "\n"
+    f.write_text(body)
+    p.commit("shared file")
+    base = git(p.root, "rev-parse", "HEAD").strip()
+    git(p.root, "switch", "-q", "-c", f"review/{RID}", base)
+    folder = p.root / "reviews" / RID
+    folder.mkdir(parents=True)
+    (folder / "meta.json").write_text(json.dumps({"review": RID, "base_commit": base}))
+    git(p.root, *AGENT, "add", "reviews")
+    git(p.root, *AGENT, "commit", "-q", "-m", "Review folder")
+    shas = []
+    for subject, old, new in [
+        ("Figure 1: far away lines", "Line 2 of", "Line two of"),
+        ("Figure 3: first try", "Line 25 of", "Line 25 (figure 3) of"),
+        ("Figure 3: second try", "Line 25 (figure 3) of", "Line 25 (figure 3, final) of"),
+    ]:
+        f.write_text(f.read_text().replace(old, new))
+        git(p.root, *AGENT, "commit", "-q", "-am", subject)
+        shas.append(git(p.root, "rev-parse", "HEAD").strip())
+    git(p.root, "switch", "-q", "-")
+    view = c.get(f"/projects/paper/reviews/{RID}").json()
+    last = next(x for x in view["commits"] if x["sha"] == shas[2])
+    assert [n["sha"] for n in last["needs"]] == [shas[1]]  # not the Figure 1 change
+    refused = c.post(url(shas[2], "take"), params={"with_earlier": "true"})
+    assert refused.status_code == 409 and "touches numbers (+3)" in refused.json()["detail"]  # "figure 3"
+    r = c.post(url(shas[2], "take"), params={"with_earlier": "true", "confirm_numbers": "true"}).json()
+    text = f.read_text()
+    assert "Line 25 (figure 3, final) of" in text and "Line 2 of" in text and "Line two of" not in text
+    still = next(x for x in r["commits"] if x["sha"] == shas[0])
+    assert still["decision"] is None  # Figure 1 stays open
+
+
+def test_changes_the_paper_already_has_are_said_so_and_marked_not_taken_again(rewrites):
+    c, p, s = rewrites
+    # a coworker put the branch's final sentence on main directly (Overleaf, by hand)
+    f = p.root / TXT
+    lines = f.read_text().splitlines()
+    lines[-1] = VERSIONS[-1]
+    f.write_text("\n".join(lines) + "\n")
+    p.commit("Update on Overleaf.")
+    view = c.get(f"/projects/paper/reviews/{RID}").json()
+    by = {x["sha"]: x for x in view["commits"] if x["kind"] == "paper"}
+    assert by[s[2]]["in_paper"] is True
+    assert by[s[0]]["superseded_by"] == s[2] and by[s[1]]["superseded_by"] == s[2]
+    r = c.post(url(s[2], "take"))
+    assert r.status_code == 400 and "already has this change" in r.json()["detail"]
+    assert c.post(url(s[0], "already")).json()["commits"][1]["decision"]["already"] is True
+    out = c.post(f"/projects/paper/reviews/{RID}/take-remaining").json()
+    assert out["took_now"] == [s[1], s[2]] and out["open"] == []
+    dec = {x["sha"]: x["decision"] for x in out["commits"] if x["kind"] == "paper"}
+    assert all(dec[x]["already"] and dec[x]["landed_as"] is None for x in s)
+    assert f.read_text().rstrip().endswith(VERSIONS[-1])
+    done = c.post(f"/projects/paper/reviews/{RID}/finish", json={"statement": "In already."}).json()
+    assert done["finished"] and done["counts"]["taken"] == 3
