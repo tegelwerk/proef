@@ -184,7 +184,8 @@ function ReviewDetail({
   const report = useMemo(() => md(r.review.replace(/^## Action items[\s\S]*?(?=^## |(?![\s\S]))/im, "")), [r.review]);
   const transcript = useMemo(() => md(r.transcript), [r.transcript]);
   const changes = r.commits.filter((c) => c.kind === "paper");
-  const open = changes.filter((c) => !c.decision).length;
+  const open = changes.filter((c) => !c.decision && !c.generated).length; // generated-only changes need no decision
+  const decidable = changes.filter((c) => !c.generated);
   const bySha = new Map(changes.map((c) => [c.sha, c]));
   const [asking, setAsking] = useState(false); // the finish check: open changes listed, a choice needed
   useEffect(() => setAsking(false), [r.id, open]);
@@ -196,7 +197,7 @@ function ReviewDetail({
     const el = els.find((e) => e.getBoundingClientRect().top > 80) || els[0];
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  const notTaken = changes.filter((c) => c.decision?.decision !== "taken");
+  const notTaken = decidable.filter((c) => c.decision?.decision !== "taken");
   const byId = new Map(r.receipts.map((x) => [x.id, x]));
   const m = r.meta;
   const [checked, setChecked] = useState<Set<string>>(new Set()); // "numbers checked" per change
@@ -263,11 +264,16 @@ function ReviewDetail({
         <h3>
           Changes{" "}
           {open ? (
-            <span className="open-count">{open} of {changes.length} change{changes.length === 1 ? "" : "s"} still open</span>
+            <span className="open-count">{open} of {decidable.length} change{decidable.length === 1 ? "" : "s"} still open</span>
           ) : (
-            <span className="muted small">all {changes.length} decided</span>
+            <span className="muted small">all {decidable.length} decided</span>
           )}
         </h3>
+        {r.generated_pending.length > 0 && !r.finished && (
+          <span className="muted small">
+            + {r.generated_pending.length} generated (taken at Finish, without asking)
+          </span>
+        )}
         {open > 0 && !r.finished && (
           <>
             <button onClick={nextOpen}>Next open ↓</button>
@@ -285,7 +291,24 @@ function ReviewDetail({
         </div>
       )}
       <div ref={listRef}>
-      {changes.map((c) => (
+      {changes.map((c) => c.generated ? (
+        <div key={c.sha} id={`change-${c.sha}`} className="change generated">
+          <div className="review-bar">
+            <span className="badge">generated</span>
+            <code title={c.sha}>{c.sha.slice(0, 8)}</code>
+            <span>{c.subject}</span>
+            <span className="muted small">{c.generated_summary}</span>
+            <span className="spacer" />
+            <span className={c.decision ? "badge ok" : "badge"}>
+              {c.decision ? (c.decision.already ? "in the paper already" : `taken at Finish as ${c.decision.landed_as?.slice(0, 8)}`) : "comes in at Finish"}
+            </span>
+          </div>
+          <details>
+            <summary className="small muted">the change ({c.generated_files.join(", ")})</summary>
+            <Diff text={c.diff} compact />
+          </details>
+        </div>
+      ) : (
         <div key={c.sha} id={`change-${c.sha}`} className={`change ${c.decision?.decision || "undecided"}`}>
           <div className="review-bar">
             {!c.decision && <span className="badge open">open</span>}
@@ -454,7 +477,7 @@ function ReviewDetail({
           {asking && (
             <div className="finish-check">
               <div>
-                <strong className="open-count">{open} of {changes.length} change{changes.length === 1 ? " is" : "s are"} still open.</strong> Decide them first:
+                <strong className="open-count">{open} of {decidable.length} change{decidable.length === 1 ? " is" : "s are"} still open.</strong> Decide them first:
               </div>
               <ul>
                 {r.open.map((o) => (
@@ -553,6 +576,7 @@ function Files({ r, c }: { r: ReviewView; c: ReviewChange }) {
       {c.changes.map((f) => (
         <div key={f.path} className="file-row">
           <code>{f.path}</code> <span className="muted">{f.change}{f.binary ? ", binary" : f.lines ? `, +${f.lines.added} −${f.lines.removed}` : ""}</span>
+          {f.generated && <span className="badge" title="written by a script: comes in at Finish, as the branch ends">generated, at Finish</span>}
           {f.image && <Thumbs r={r} c={c} f={f} />}
         </div>
       ))}

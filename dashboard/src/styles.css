@@ -336,3 +336,5 @@ button.link.danger { color: #b3261e; }
 .needs { margin: 2px 0 4px; color: #a35f00; }
 .card-error { margin: 4px 0; }
 .card-error button { margin-top: 4px; }
+.change.generated { opacity: 0.75; border-left: 4px solid rgba(127, 127, 127, 0.4); padding-left: 8px; }
+.change.generated .review-bar { margin-bottom: 0; }

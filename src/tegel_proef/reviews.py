@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import generated as gen
 from . import numbers as nb
 from . import trail
 from .passes import action_items
@@ -198,12 +199,12 @@ def _relate(commits: list[dict[str, Any]]) -> None:
         if c["kind"] != "paper":
             continue
         via: dict[str, list[str]] = {}
-        for f in c["changes"]:
+        for f in [f for f in c["changes"] if not f.get("generated")]:
             if f["path"] in last:
                 via.setdefault(last[f["path"]], []).append(f["path"])
         # the earlier change each file was last touched by, and through which files
         c["builds_on"] = [{"sha": sha, "files": files} for sha, files in via.items()]
-        for f in c["changes"]:
+        for f in [f for f in c["changes"] if not f.get("generated")]:
             last[f["path"]] = c["sha"]
         if c["finding"]:
             per_finding.setdefault(c["finding"], []).append(c)
@@ -221,7 +222,7 @@ def chain(commits: list[dict[str, Any]], sha: str, decisions: dict[str, Any]) ->
     idx = next((i for i, c in enumerate(paper) if c["sha"] == sha), None)
     if idx is None:
         return []
-    files = {f["path"] for f in paper[idx]["changes"]}
+    files = {f["path"] for f in paper[idx]["changes"] if not f.get("generated")}
     need: dict[str, dict[str, Any]] = {}
     grew = True
     while grew:
@@ -229,7 +230,7 @@ def chain(commits: list[dict[str, Any]], sha: str, decisions: dict[str, Any]) ->
         for c in paper[:idx]:
             if c["sha"] in need or (decisions.get(c["sha"]) or {}).get("decision") == "taken":
                 continue
-            mine = {f["path"] for f in c["changes"]}
+            mine = {f["path"] for f in c["changes"] if not f.get("generated")}
             if mine & files:
                 need[c["sha"]] = c
                 files |= mine
@@ -238,7 +239,10 @@ def chain(commits: list[dict[str, Any]], sha: str, decisions: dict[str, Any]) ->
 
 
 def _paper_paths(c: dict[str, Any], rid: str) -> list[str]:
-    return [f for f in c["files"] if not f.startswith(f"reviews/{rid}/")]
+    """The files a change applies: the paper's, without the review folder and without
+    generated files (those come at Finish, from the branch's last version)."""
+    made = set(c.get("generated_files") or [])
+    return [f for f in c["files"] if not f.startswith(f"reviews/{rid}/") and f not in made]
 
 
 def in_paper(p: Project, c: dict[str, Any], rid: str) -> bool:
@@ -329,17 +333,19 @@ class NeedsEarlier(Conflict):
 
 def _commits(p: Project, ref: str, base: str, rid: str) -> list[dict[str, Any]]:
     out = []
+    is_gen = gen.matcher(p, ref)  # generated files, as the branch marks them
     for sha in _out(p, "rev-list", "--reverse", "--no-merges", f"{base}..{ref}").split():
         msg = _out(p, "log", "-1", "--format=%B", sha)
         files = [f for f in _out(p, "diff-tree", "--no-commit-id", "--name-only", "-r", sha).splitlines() if f]
         own = f"reviews/{rid}/"
         kind = "record" if files and all(f.startswith(own) for f in files) else "paper"
         t = trailers(msg)
-        full = (
-            _out(p, "show", "--format=", "-U0", sha, "--", *[f for f in files if not f.startswith(own)])
-            if kind == "paper"
-            else ""
-        )
+        mine = [f for f in files if not f.startswith(own)]
+        made = [f for f in mine if is_gen(f)]
+        written = [f for f in mine if not is_gen(f)]
+        # numbers in generated files are derived: the guard looks at the rest
+        full = _out(p, "show", "--format=", "-U0", sha, "--", *written) if kind == "paper" and written else ""
+        generated = kind == "paper" and bool(made) and not written
         out.append(
             {
                 "sha": sha,
@@ -352,9 +358,8 @@ def _commits(p: Project, ref: str, base: str, rid: str) -> list[dict[str, Any]]:
                 "finding": next(iter(t.get("Proef-Finding", [])), None),
                 "author_decision": next(iter(t.get("Author-Decision", [])), None),
                 "trailers": t,
-                "diff": _out(p, "show", "--format=", "-U3", sha, "--", *[f for f in files if not f.startswith(own)])[
-                    :100000
-                ]
+                # the change as shown: generated files only when nothing else changed
+                "diff": _out(p, "show", "--format=", "-U3", sha, "--", *(written or made))[:100000]
                 if kind == "paper"
                 else "",
                 # the number guard: numbers this change adds or removes in the paper's
@@ -363,8 +368,21 @@ def _commits(p: Project, ref: str, base: str, rid: str) -> list[dict[str, Any]]:
                 "changes": _file_changes(p, sha, own) if kind == "paper" else [],
                 "builds_on": [],
                 "finding_part": None,
+                # touches only generated files: taken at Finish from the branch's last
+                # version of them, without asking
+                "generated": generated,
+                "generated_files": made,
+                "generated_summary": "; ".join(
+                    f"{m.rsplit('/', 1)[-1]}: {gen.summary(_out(p, 'show', '--format=', '-U0', sha, '--', m))}"
+                    for m in made
+                )
+                if made and kind == "paper"
+                else None,
             }
         )
+        fcs: list[dict[str, Any]] = out[-1]["changes"]  # type: ignore[assignment]
+        for fc in fcs:
+            fc["generated"] = is_gen(fc["path"])
     _relate(out)
     return out
 
@@ -386,7 +404,11 @@ def listing(p: Project) -> list[dict[str, Any]]:
         meta = _loads(_show(p, ref, f"reviews/{rid}/meta.json"), {})
         st = _state(p, rid)
         base = _out(p, "merge-base", "HEAD", ref).strip()
-        shas = [c["sha"] for c in _commits(p, ref, base, rid) if c["kind"] == "paper"] if base else []
+        shas = (
+            [c["sha"] for c in _commits(p, ref, base, rid) if c["kind"] == "paper" and not c["generated"]]
+            if base
+            else []
+        )
         n = len(shas)
         out.append(
             {
@@ -432,7 +454,7 @@ def get(p: Project, rid: str) -> dict[str, Any]:
         c["needs"] = []
         c["applies"] = True
         c["in_paper"] = False
-        if c["kind"] == "paper" and not c["decision"]:
+        if c["kind"] == "paper" and not c["decision"] and not c["generated"]:
             c["in_paper"] = in_paper(p, c, rid)  # the paper has it already: nothing to take
         if c["kind"] == "paper" and not c["decision"] and c["builds_on"] and not c["in_paper"]:
             # the earlier changes (open or left) without which it does not apply
@@ -457,7 +479,7 @@ def get(p: Project, rid: str) -> dict[str, Any]:
 
     for c in commits:
         c["superseded_by"] = None
-        if c["kind"] != "paper" or c["decision"] or c["in_paper"]:
+        if c["kind"] != "paper" or c["decision"] or c["in_paper"] or c["generated"]:
             continue
         if c["applies"] and not c["needs"] and _applies(p, [c], rid)[0]:
             continue
@@ -480,8 +502,14 @@ def get(p: Project, rid: str) -> dict[str, Any]:
 
             c["superseded_by"] = min(found, key=score)["sha"]
             c["applies"] = False
-    paper = [c for c in commits if c["kind"] == "paper"]
+    everything = [c for c in commits if c["kind"] == "paper"]
+    paper = [c for c in everything if not c["generated"]]  # generated-only changes need no decision
     open_ = [{"sha": c["sha"], "subject": c["subject"], "finding": c["finding"]} for c in paper if not c["decision"]]
+    generated_pending = [
+        {"sha": c["sha"], "subject": c["subject"], "summary": c["generated_summary"]}
+        for c in everything
+        if c["generated"] and not c["decision"]
+    ]
     problems = []
     if meta.get("paper_id") and p.paper_id and meta["paper_id"] != p.paper_id:
         problems.append(f"meta.json names paper {meta['paper_id'][:12]}, this is {p.paper_id[:12]}")
@@ -511,6 +539,8 @@ def get(p: Project, rid: str) -> dict[str, Any]:
             "left": sum(1 for c in paper if (c["decision"] or {}).get("decision") == "left"),
         },
         "followups": [x for x in _refs(p) if x.startswith(f"{rid}-rest")],
+        "generated_pending": generated_pending,  # taken at Finish, without asking
+        "generated_files": sorted({f for c in everything for f in c["generated_files"]}),
         # files the branch changed whose content on main is not what the branch ends with
         "branch_vs_main": branch_vs_main(p, ref, paper),
         # the whole paper's numbers: on the branch against where it started, and what
@@ -531,7 +561,8 @@ def branch_vs_main(p: Project, ref: str, paper: list[dict[str, Any]]) -> list[di
     files: dict[str, list[dict[str, Any]]] = {}
     for c in paper:
         for f in c.get("changes", []):
-            files.setdefault(f["path"], []).append(c)
+            if not f.get("generated"):
+                files.setdefault(f["path"], []).append(c)
     for path, cs in files.items():
         if _blob(p, ref, path) == _blob(p, "HEAD", path):
             continue
@@ -566,25 +597,32 @@ def blob(p: Project, rid: str, sha: str, path: str, side: str) -> tuple[bytes, s
     return r.stdout, kind
 
 
-def tex_at(p: Project, ref: str | None) -> dict[str, str]:
+def tex_at(p: Project, ref: str | None, is_gen: Any = None) -> dict[str, str]:
     """The paper's LaTeX sources at a commit (None: as they are on disk now), without
-    review folders."""
+    review folders and generated files (their numbers are derived)."""
     out: dict[str, str] = {}
+    is_gen = is_gen or gen.matcher(p, ref)
     if ref is None:
         for f in p.root.rglob("*.tex"):
             rel = f.relative_to(p.root).as_posix()
-            if not rel.startswith((".proef/", ".build/", "reviews/")):
+            if not rel.startswith((".proef/", ".build/", "reviews/")) and not is_gen(rel):
                 out[rel] = f.read_text(errors="replace")
         return out
     for rel in _out(p, "ls-tree", "-r", "--name-only", ref).splitlines():
-        if rel.endswith(".tex") and not rel.startswith("reviews/"):
+        if rel.endswith(".tex") and not rel.startswith("reviews/") and not is_gen(rel):
             out[rel] = _show(p, ref, rel) or ""
     return out
 
 
 def number_ledger(p: Project, old: str | None, new: str | None) -> dict[str, Any]:
     """Every number in the LaTeX sources at two versions, compared."""
-    return nb.compare_ledgers(nb.ledger(tex_at(p, old)), nb.ledger(tex_at(p, new)))
+    # one rule for both sides: a file marked generated at either version is left out
+    m_old, m_new = gen.matcher(p, old), gen.matcher(p, new)
+
+    def is_gen(path: str) -> bool:
+        return m_old(path) or m_new(path)
+
+    return nb.compare_ledgers(nb.ledger(tex_at(p, old, is_gen)), nb.ledger(tex_at(p, new, is_gen)))
 
 
 def _record(p: Project, rid: str) -> None:
@@ -602,6 +640,67 @@ def _who(p: Project) -> str:
     name = _out(p, "config", "user.name").strip() or "the author"
     mail = _out(p, "config", "user.email").strip()
     return f"{name} <{mail}>" if mail else name
+
+
+def take_generated(p: Project, rid: str, r: dict[str, Any]) -> dict[str, Any] | None:
+    """Bring the review's generated files into the paper as the branch ends, in one
+    commit, and record its generated-only changes as taken automatically. A derived
+    file is wanted in its last version, not change by change; if changes to the paper
+    were left out, the note says the generated files may need regenerating."""
+    files = r["generated_files"]
+    if not files:
+        return None
+    ref = r["ref"]
+    pending = [c for c in r["commits"] if c["kind"] == "paper" and c["generated"] and not c["decision"]]
+    for path in files:
+        if _ok(p, "cat-file", "-e", f"{ref}:{path}"):
+            _git(p.root, "checkout", ref, "--", path)
+        else:
+            _git(p.root, "rm", "-q", "--ignore-unmatch", "--", path)
+    staged = _out(p, "diff", "--cached", "--name-only").split()
+    left = [c for c in r["commits"] if c["kind"] == "paper" and not c["generated"] and
+            (c["decision"] or {}).get("decision") != "taken"]  # fmt: skip
+    note: dict[str, Any] = {
+        "files": files,
+        "from": r["head"],
+        "changes": [c["sha"] for c in pending],
+        "changed": staged,
+        "warning": (
+            f"{len(left)} change(s) of the review were not taken; the generated files are from the branch's end "
+            "and may need regenerating"
+        )
+        if left
+        else None,
+    }
+    landed = None
+    if staged:
+        lines = [f"  {pth}: {gen.summary(_out(p, 'diff', '--cached', '-U0', '--', pth))}" for pth in staged]
+        msg = (
+            f"Generated files from review {rid}, as the branch ends\n\n"
+            "Taken automatically: written by a script, marked linguist-generated.\n"
+            + "\n".join(lines)
+            + "\n\n"
+            + "\n".join(f"Review-Commit: {c['sha']}" for c in pending)
+            + ("\n" if pending else "")
+            + f"Review-Branch: {PREFIX}{rid}\nReview-Branch-Head: {r['head']}\nTaken-Automatically: generated files"
+        )
+        rc = _git(p.root, "commit", "-q", "-m", msg)
+        if rc.returncode != 0:
+            raise ProjectError(rc.stderr.strip() or "could not commit the generated files")
+        landed = _out(p, "rev-parse", "HEAD").strip()
+    note["landed_as"] = landed
+    st = _state(p, rid)
+    for c in pending:
+        st["decisions"][c["sha"]] = {
+            "decision": "taken",
+            "auto": "generated",
+            "landed_as": landed,
+            "already": landed is None,
+            "at": time.time(),
+            "by": "proef (generated files)",
+        }
+    _save_state(p, rid, st)
+    return note
 
 
 def accept(p: Project, rid: str, sha: str, confirm_numbers: bool = False, with_earlier: bool = False) -> dict[str, Any]:
@@ -626,6 +725,8 @@ def accept(p: Project, rid: str, sha: str, confirm_numbers: bool = False, with_e
     c = next((c for c in commits if c["sha"] == sha), None)
     if c is None or c["kind"] != "paper":
         raise ProjectError("not a change to the paper on this review branch")
+    if c["generated"]:
+        raise ProjectError("this change touches only generated files: they are taken at Finish, without asking")
     if in_paper(p, c, rid):
         raise ProjectError("the paper already has this change: nothing to take. Mark it as in the paper, or leave it.")
     earlier: list[dict[str, Any]] = []
@@ -740,6 +841,10 @@ def finish(p: Project, rid: str, statement: str, leave_open: bool = False) -> di
         )
     st = _state(p, rid)
     p.commit("Save point before finishing a review")
+    gen_note = take_generated(p, rid, r)
+    if gen_note:
+        st = _state(p, rid)
+        r = get(p, rid)
     folder = f"reviews/{rid}"
     if _ok(p, "cat-file", "-e", f"{r['ref']}:{folder}"):
         _git(p.root, "checkout", r["ref"], "--", folder)
@@ -769,6 +874,7 @@ def finish(p: Project, rid: str, statement: str, leave_open: bool = False) -> di
             for c in paper_commits
         ],
         "branch_vs_main": r["branch_vs_main"],
+        "generated": gen_note,  # generated files taken automatically, from the branch's end
         "reopened": len(st.get("finishes", [])),
         "receipts": [
             {
@@ -783,12 +889,18 @@ def finish(p: Project, rid: str, statement: str, leave_open: bool = False) -> di
     d = p.root / folder
     d.mkdir(parents=True, exist_ok=True)
     (d / "decisions.json").write_text(json.dumps(decisions, indent=1) + "\n")
-    taken = sum(1 for c in decisions["changes"] if c["decision"] == "taken")
+    gen_shas = {c["sha"] for c in paper_commits if c.get("generated")}
+    for c in decisions["changes"]:
+        if c["commit"] in gen_shas:
+            c["generated"] = True  # taken automatically: written by a script
+    taken = sum(1 for c in decisions["changes"] if c["decision"] == "taken" and c["commit"] not in gen_shas)
+    decided = len(paper_commits) - len(gen_shas)
+    also = ", and the generated files" if gen_note and gen_note.get("landed_as") else ""
     left_open = [c for c in decisions["changes"] if c["decision"] == "not decided"]
     _git(p.root, "add", "--", folder)
     again = " (reopened)" if st.get("finishes") else ""
     msg = (
-        f"Review {rid}: took {taken} of {len(paper_commits)} changes{again}\n\n{statement.strip()}\n\n"
+        f"Review {rid}: took {taken} of {decided} changes{also}{again}\n\n{statement.strip()}\n\n"
         + (
             "Finished with these open, on purpose:\n"
             + "\n".join(f"  {c['commit'][:8]} {c['subject']}" for c in left_open)

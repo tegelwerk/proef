@@ -46,12 +46,17 @@ def _trailers(msg: str) -> dict[str, list[str]]:
 
 
 def _commit(p: Project, sha: str) -> dict[str, Any]:
+    from . import generated as gen
     from .reviews import _file_changes
 
     msg = _out(p, "log", "-1", "--format=%B", sha)
     t = _trailers(msg)
     files = _file_changes(p, sha, own=f"{META}/")
-    full = _out(p, "show", "--format=", "-U0", sha, "--", *[f["path"] for f in files]) if files else ""
+    is_gen = gen.matcher(p, sha)
+    for f in files:
+        f["generated"] = is_gen(f["path"])
+    written = [f["path"] for f in files if not f["generated"]]
+    full = _out(p, "show", "--format=", "-U0", sha, "--", *written) if written else ""
     via = (
         "proef"
         if any(k in t for k in PROEF_TRAILERS) or msg.startswith(("Save point", "Undo ", "Restore "))

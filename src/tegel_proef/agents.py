@@ -22,7 +22,7 @@ from typing import Any
 
 from .projects import Project
 
-VERSION = 4
+VERSION = 5
 BEGIN = f"<!-- proef:agents v{VERSION} begin (written by proef; edit outside these markers) -->"
 END = "<!-- proef:agents end -->"
 _BLOCK = re.compile(r"<!-- proef:agents v(\d+) begin.*?-->.*?<!-- proef:agents end -->", re.S)
@@ -127,6 +127,7 @@ Author-Decision: agreed in session | proposed only
 
 - `Author-Decision: agreed in session` only when the transcript shows the author agreed to that change; otherwise `proposed only`.
 - Commit the review folder (`reviews/<id>/`) in its own commits, as it grows, apart from the commits that change the paper.
+- Files a script writes (a trace table, a generated appendix) are marked `linguist-generated` in `.gitattributes`. Regenerate them in a commit of their own, never mixed with a finding's change, and never edit them by hand: proef takes such commits without asking, from the branch's last version of those files, when the author finishes the review.
 - Before pushing, compile if you can. Say in `review.md` whether the paper compiled, and with which command.
 
 ## 4. What not to do

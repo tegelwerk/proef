@@ -205,7 +205,14 @@ export type Digest = DigestRow & {
   numbers: NumberLedger;
   summary: { text: string; at: number; truncated: boolean } | null;
 };
-export type FileChange = { path: string; change: "added" | "modified" | "deleted"; binary: boolean; image: boolean; lines: { added: number; removed: number } | null };
+export type FileChange = {
+  path: string;
+  change: "added" | "modified" | "deleted";
+  binary: boolean;
+  image: boolean;
+  lines: { added: number; removed: number } | null;
+  generated?: boolean; // written by a script (linguist-generated)
+};
 export type OpenChange = { sha: string; subject: string; finding: string | null };
 export type ReceiptCheck = { status: string; note?: string; line?: number; still_in_paper?: boolean };
 export type Receipt = { id: string; kind: string; file?: string; line?: number; quote?: string; cite?: string; where?: string; what?: string; how?: string; result?: string; check?: ReceiptCheck };
@@ -228,6 +235,7 @@ export type ReviewChange = {
     numbers_confirmed?: NumberChange;
     with?: string; // taken as part of this later change
     already?: boolean; // nothing applied: the paper had it
+    auto?: "generated"; // taken automatically at Finish
     superseded_by?: string | null;
     together_with?: string[]; // taken together with these earlier changes
     was?: string;
@@ -237,6 +245,9 @@ export type ReviewChange = {
   builds_on: { sha: string; files: string[] }[]; // earlier changes on the branch to the same files: this one follows them
   needs: { sha: string; subject: string; decision: "left" | null }[]; // of those, the ones the paper does not have
   in_paper: boolean; // the paper already holds what it makes
+  generated: boolean; // touches only generated files: taken at Finish, without asking
+  generated_files: string[];
+  generated_summary: string | null;
   superseded_by: string | null; // overwritten later by this change, which the paper has
   applies: boolean;
   finding_part: { n: number; of: number } | null; // its place among the changes under one finding
@@ -259,6 +270,8 @@ export type ReviewView = {
   open: OpenChange[]; // changes not yet taken or left, in branch order
   counts: { changes: number; open: number; taken: number; left: number };
   followups: string[];
+  generated_pending: { sha: string; subject: string; summary: string | null }[];
+  generated_files: string[];
   branch_vs_main: { path: string; not_taken: { sha: string; subject: string; decision: string | null }[] }[];
   numbers: NumberLedger | null; // every number in the LaTeX sources, the branch against where it started
   took_now?: string[]; // after "take all remaining"
